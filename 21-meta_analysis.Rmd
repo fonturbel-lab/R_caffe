@@ -100,7 +100,7 @@ plot(overall.mod$TE, se.n,
 par(mfrow = c(1, 1))
 ```
 
-On the left, effects far from zero have larger SEs, forming a "U" shape that has nothing to do with publication bias. On the right, that artifact disappears.
+On the left, the SE increases with *g*: part of this trend is built into the formula and has nothing to do with publication bias. On the right, using sample sizes only, the trend is much weaker. Note that case D45 (top right, g ≈ 2) has a large SE in both panels: that is genuine, because it has only 4 replicates per group.
 
 [Pustejovsky & Rodgers (2019)](https://doi.org/10.1002/jrsm.1332) proposed a modified Egger's test for SMD that uses this sample-size based precision. It is available in `meta`:
 
@@ -153,19 +153,34 @@ data[data$caseID == "D45", c("paperID", "caseID", "Xe", "Se", "Ne", "Xc", "Sc", 
 
 D45 has the **smallest sample size** of the dataset (n = 4 per group), which explains its large SE and extreme *g*. There is nothing wrong with its data, so we should not exclude it just because it is extreme. Instead, we check how much our conclusions depend on *any single case*, using a **leave-one-out** analysis:
 
-```{r loo, fig.height=12}
+```{r loo, fig.height=7}
 loo.mod <- metainf(overall.mod, pooled = "random")
-forest(loo.mod)
+
+#forest(loo.mod) works, but with 57 cases it is too long to read,
+#so we plot the leave-one-out estimates (sorted) in a compact way
+o <- order(loo.mod$TE)
+k <- length(o)
+plot(loo.mod$TE[o], 1:k,
+     xlim = range(c(0, loo.mod$lower, loo.mod$upper)),
+     yaxt = "n", pch = 19, cex = 0.7,
+     xlab = "Overall effect (Hedges' g) after removing each case",
+     ylab = "")
+segments(loo.mod$lower[o], 1:k, loo.mod$upper[o], 1:k, col = "grey60")
+points(loo.mod$TE[o], 1:k, pch = 19, cex = 0.7)
+axis(2, at = 1:k, labels = sub("Omitting ", "", loo.mod$studlab[o]),
+     las = 1, cex.axis = 0.5)
+abline(v = overall.mod$TE.random, lty = 2, col = "red")  # full model
+abline(v = 0)
 ```
 
-Each row shows the overall effect when that case is removed. Let's summarize it:
+Each point (and its 95% CI) shows the overall effect when that case is removed; the red dashed line is the overall effect with all cases. Let's summarize it:
 
 ```{r loo_summary}
 range(loo.mod$TE)       # range of overall effects
 max(loo.mod$pval)       # largest p-value
 ```
 
-The overall effect barely changes and remains significant no matter which case we remove: **our conclusion does not depend on any single case**, including D45.
+The overall effect barely changes and remains significant no matter which case we remove: **our conclusion does not depend on any single case**. Interestingly, removing D45 (the case that "looked" problematic in the funnel plot) barely changes the overall effect: it has a very small weight in the model because of its large SE.
 
 The Baujat plot allows us to visually explore heterogeneity in our meta-analysis, visualizing the individual contribution of each case study to overall heterogeneity (x axis) and its influence on the result (y axis):
 
@@ -198,7 +213,8 @@ forest(zone.mod,
        overall = FALSE,
        prediction = FALSE,
        hetstat = FALSE,
-       xlim = c(-1, 1))
+       xlim = c(-1, 1),
+       addrows.below.overall = 2)
 ```
 
 
@@ -223,7 +239,8 @@ forest(crop.mod,
        overall = FALSE,
        prediction = FALSE,
        hetstat = FALSE,
-       xlim = c(-1, 2))
+       xlim = c(-1, 2),
+       addrows.below.overall = 2)
 ```
 
 ## Examining experiment effects
@@ -238,7 +255,8 @@ forest(exp.mod,
        overall = FALSE,
        prediction = FALSE,
        hetstat = FALSE,
-       xlim = c(-0.5, 2))
+       xlim = c(-0.5, 2),
+       addrows.below.overall = 2)
 ```
 
 
@@ -254,7 +272,8 @@ forest(agric.mod,
        overall = FALSE,
        prediction = FALSE,
        hetstat = FALSE,
-       xlim = c(-1, 1.5))
+       xlim = c(-1, 1.5),
+       addrows.below.overall = 2)
 ```
 
 
@@ -270,7 +289,8 @@ forest(pest.mod,
        overall = FALSE,
        prediction = FALSE,
        hetstat = FALSE,
-       xlim = c(-0.5, 2))
+       xlim = c(-0.5, 2),
+       addrows.below.overall = 2)
 ```
 
 
