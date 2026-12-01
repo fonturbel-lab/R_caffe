@@ -2,7 +2,7 @@
 title: "21 - Meta analysis"
 author: "Francisco E. Fonturbel"
 date: "08/June/2026"
-output: 
+output:
   html_document:
     includes:
         after_body: footer.html
@@ -18,42 +18,51 @@ knitr::opts_chunk$set(
 
 ## A meta-analysis example based on the effectiveness of biological control on crop pests
 
-Today we will use some data of [Diaz-Siefer et al. 2022](https://link.springer.com/article/10.1007/s10340-021-01438-4) as a working example. This dataset contains data of crop damage made by pest insects under different agricultural managment scenarios.
+Today we will use some data of [Diaz-Siefer et al. 2022](https://link.springer.com/article/10.1007/s10340-021-01438-4) as a working example. This dataset contains data of crop damage made by pest insects under different agricultural management scenarios.
+
+Each row is a **case** (`caseID`) extracted from a **paper** (`paperID`), with the mean (`X`), standard deviation (`S`) and sample size (`N`) of crop damage in the treatment (`e`) and control (`c`) groups. Effects are coded so that **positive values mean that biological control reduces crop damage**.
 
 ```{r data}
 #Loading data file
-data<-read.table("./data/21_data_meta_damage.txt", header = T)
-attach(data)
+data <- read.table("./data/21_data_meta_damage.txt", header = TRUE)
 
 #Loading packages required
-library(meta)
+library(meta)     # classic meta-analysis (summary, forest, funnel, subgroups)
+library(metafor)  # multilevel models (section at the end)
+
+#How many cases and papers do we have?
+nrow(data)
+length(unique(data$paperID))
+table(table(data$paperID))  # number of papers contributing 1, 2, 3... cases
 ```
+
+Keep these numbers in mind: we have **57 cases from only 28 papers**, and some papers contribute up to six cases. We will come back to this at the end.
 
 ## Overall effects
 
 How important is biological control on crop damage?
 
-Let's see it using a random-effects model:
+Let's see it using a random-effects model. We use the standardized mean difference (Hedges' *g*) as effect size, REML to estimate between-study variance (tau²), and the Hartung-Knapp adjustment for the confidence interval:
 
 ```{r overall}
-overall.mod<-metacont(Ne, Xe, Se, Nc, Xc, Sc, data = data,
-                      studlab = paste(caseID),
-                      comb.fixed = FALSE,
-                      comb.random = TRUE,
-                      method.tau = "REML",
-                      hakn = TRUE,
-                      prediction = TRUE,
-                      sm = "SMD",
-                      method.smd = "Hedges")
+overall.mod <- metacont(Ne, Xe, Se, Nc, Xc, Sc, data = data,
+                        studlab = caseID,
+                        common = FALSE,
+                        random = TRUE,
+                        method.tau = "REML",
+                        method.random.ci = "HK",
+                        prediction = TRUE,
+                        sm = "SMD",
+                        method.smd = "Hedges")
 
 summary(overall.mod)
-#forest(overall.mod,
-#            comb.random = TRUE)
 ```
 
-Great! biological control has a **significant overall effect** on crop damage. Also, there is a **significant heterogeneity** in the model (which is expected in this kind of models)
+Great! biological control has a **significant overall effect** on crop damage. Also, there is a **significant heterogeneity** in the model (which is expected in this kind of models). Note that the **prediction interval** is much wider than the confidence interval: it tells us the range where we expect the effect of a *new* study to fall.
 
-Before examining the results using the `moderator variables` defined, we must assess the robustness of our data, using three tests:
+Before examining the results using the `moderator variables` defined, we must assess the robustness of our data.
+
+## Robustness of the results
 
 #### (1) Funnel plot
 
@@ -61,168 +70,301 @@ Before examining the results using the `moderator variables` defined, we must as
 funnel(overall.mod, studlab = TRUE)
 ```
 
-Is there a significant bias on this? let's test it;
+Is there a significant asymmetry? Let's test it using the classic Egger's regression test:
 
-```{r metabias}
-metabias(overall.mod)
+```{r egger}
+metabias(overall.mod, method.bias = "Egger")
 ```
 
-Ooops! this funnel plot has a significant asymmetry problem. It seems that case D45 is making noise, let's try again after excluding it.
+Ooops! The classic Egger's test says that this funnel plot is asymmetric. Does this mean that we have publication bias? **Not necessarily.**
 
-```{r sensitiv}
-data1<-data[-c(45),]
-ovsens.mod<-metacont(Ne, Xe, Se, Nc, Xc, Sc, data = data1,
-                      studlab = paste(caseID),
-                      comb.fixed = FALSE,
-                      comb.random = TRUE,
-                      method.tau = "REML",
-                      hakn = TRUE,
-                      prediction = TRUE,
-                      sm = "SMD",
-                      method.smd = "Hedges")
+#### (2) Why the classic Egger's test is misleading for SMD
 
-summary(ovsens.mod)
+Egger's test regresses the effect size against its standard error. But for the standardized mean difference, the standard error is **calculated from the effect size itself**:
 
-funnel(ovsens.mod)
+$$SE_g \approx \sqrt{\frac{n_e + n_c}{n_e n_c} + \frac{g^2}{2(n_e + n_c)}}$$
 
-metabias(ovsens.mod)
+So, cases with large effects automatically get larger standard errors, and the test finds a "correlation" even when there is no publication bias at all. Let's see it:
+
+```{r smd_artifact}
+#Standard error using only sample sizes (does not depend on g)
+se.n <- sqrt(1/data$Ne + 1/data$Nc)
+
+par(mfrow = c(1, 2))
+plot(overall.mod$TE, overall.mod$seTE,
+     xlab = "Hedges' g", ylab = "SE (from g and n)",
+     main = "Classic SE", pch = 19, col = "grey40")
+plot(overall.mod$TE, se.n,
+     xlab = "Hedges' g", ylab = "SE (from n only)",
+     main = "Sample-size based SE", pch = 19, col = "grey40")
+par(mfrow = c(1, 1))
 ```
 
-Excluding D45 did not solve the problem.
+On the left, effects far from zero have larger SEs, forming a "U" shape that has nothing to do with publication bias. On the right, that artifact disappears.
 
+[Pustejovsky & Rodgers (2019)](https://doi.org/10.1002/jrsm.1332) proposed a modified Egger's test for SMD that uses this sample-size based precision. It is available in `meta`:
 
-#### (2) Baujat plot
+```{r egger_pustejovsky}
+metabias(overall.mod, method.bias = "Pustejovsky")
+```
 
-The Baujat plot allows us to visually explore heterogeneity in our meta-analysis, visualizing the individual contribution of each case study on overall heterogeneity and the influence in the result.
+With the right test, there is **no significant evidence of funnel plot asymmetry**. The "problem" we found before was an artifact of the effect size metric, not a property of our data.
+
+#### (3) Begg's rank correlation test
+
+Begg & Mazumdar's test is a non-parametric alternative: it uses Kendall's tau to correlate the standardized effect sizes with their variances.
+
+```{r begg}
+metabias(overall.mod, method.bias = "Begg", k.min = 10)
+```
+
+Begg's test is also significant... but it uses the **same classic variances** that depend on *g*, so it suffers from exactly the same artifact as the classic Egger's test. This is a good lesson: running more tests does not help if all of them share the same flaw. For SMD, the sample-size based test above is the one to trust.
+
+#### (4) Trim & Fill
+
+Duval & Tweedie's approach 'balances' the model by _trimming_ some case studies and _filling_ others to make the funnel plot symmetric, and then recalculates model estimates. If the meta-analysis is robust, we should not see any change in the direction and significance of the overall effect.
+
+```{r trimfill}
+tf.mod <- trimfill(overall.mod)
+tf.mod
+funnel(tf.mod)
+```
+
+Let's compare the overall effect before and after Trim & Fill:
+
+```{r trimfill_compare}
+data.frame(model = c("Original", "Trim & Fill"),
+           k = c(overall.mod$k, tf.mod$k),
+           g = round(c(overall.mod$TE.random, tf.mod$TE.random), 3),
+           lower = round(c(overall.mod$lower.random, tf.mod$lower.random), 3),
+           upper = round(c(overall.mod$upper.random, tf.mod$upper.random), 3),
+           p = signif(c(overall.mod$pval.random, tf.mod$pval.random), 3))
+```
+
+Trim & Fill added 15 "missing" cases (open dots in the funnel plot) and the overall effect dropped to about half, **but it remains positive and significant**. Keep in mind that Trim & Fill is based on the same classic funnel plot, so here it is reacting to the SMD artifact and likely *overestimates* the number of missing studies. Think of it as a worst-case scenario: even then, our conclusion holds.
+
+#### (5) Influential cases
+
+Case D45 stands out in the funnel plot. Before deciding whether to drop it, let's look at its data:
+
+```{r d45}
+data[data$caseID == "D45", c("paperID", "caseID", "Xe", "Se", "Ne", "Xc", "Sc", "Nc")]
+```
+
+D45 has the **smallest sample size** of the dataset (n = 4 per group), which explains its large SE and extreme *g*. There is nothing wrong with its data, so we should not exclude it just because it is extreme. Instead, we check how much our conclusions depend on *any single case*, using a **leave-one-out** analysis:
+
+```{r loo, fig.height=12}
+loo.mod <- metainf(overall.mod, pooled = "random")
+forest(loo.mod)
+```
+
+Each row shows the overall effect when that case is removed. Let's summarize it:
+
+```{r loo_summary}
+range(loo.mod$TE)       # range of overall effects
+max(loo.mod$pval)       # largest p-value
+```
+
+The overall effect barely changes and remains significant no matter which case we remove: **our conclusion does not depend on any single case**, including D45.
+
+The Baujat plot allows us to visually explore heterogeneity in our meta-analysis, visualizing the individual contribution of each case study to overall heterogeneity (x axis) and its influence on the result (y axis):
 
 ```{r baujat}
 baujat(overall.mod)
 ```
 
-#### (3) Correlation
+Well, well, well... after using the appropriate tests, our meta-analysis seems robust and our results reliable, despite the heterogeneity detected above. Now that we have checked it, we'll examine our moderator variables to disentangle the complexity of these responses.
 
-```{r kcorr}
-cor.test(overall.mod$TE, overall.mod$seTE, method="kendall", continuity = TRUE, alternative = "two.sided")
+## Moderator analyses
+
+**A rule of thumb:** subgroups with very few cases (here, k < 4) give unreliable estimates and should not be interpreted. We will use this helper to keep only levels with at least 4 cases:
+
+```{r keep_levels}
+keep.levels <- function(x, min.k = 4) {
+  tab <- table(x)
+  names(tab)[tab >= min.k]
+}
 ```
-
-
-We will examine the correlation between the effect size and sample size using Kendall's approach.
-
-Opps! we have a significant correlation in here.
-
-#### (4) Trim & Fill
-
-Duval & Twieedie's approach 'balances' the model by _trimming_ some case studies and _filling_ others to balance the funnel plot (i.e., approaching to a symmetric model) and recalculates model estimates. If the meta-analysis is robust, we should not see any change in the direction and significance of the overall effect.
-
-```{r trimfill}
-trimfill(overall.mod)
-```
-
-Well, well, well... it seems that our meta-analysis is robust and our results are reliable, despite the heterogeneity issues detected above. Now that we have checked it, we'll examine our moderator variables to disentangle the complexity of these responses:
-
 
 ## Examining zone effect (tropical vs temperate)
 
 ```{r zone}
-zone.mod<-update(overall.mod,
-                      byvar = zone)
+table(data$zone)
+zone.mod <- update(overall.mod,
+                   subgroup = zone)
 summary(zone.mod)
 forest(zone.mod,
-            comb.random = TRUE,
-            layout = "subgroup",
-            overall = FALSE,
-            prediction = FALSE,
-            hetstat = FALSE,
-            xlim=c(-1,1))
+       layout = "subgroup",
+       overall = FALSE,
+       prediction = FALSE,
+       hetstat = FALSE,
+       xlim = c(-1, 1))
 ```
 
 
 ## Examining crop effects
 
-```{r crop1}
-crop.mod<-update(overall.mod,
-                      byvar = crop)
-summary(crop.mod)
-forest(crop.mod,
-            comb.random = TRUE,
-            layout = "subgroup",
-            overall = FALSE,
-            prediction = FALSE,
-            hetstat = FALSE,
-            xlim=c(-1,2.5))
+```{r crop_levels}
+table(data$crop)
 ```
 
+Three crops have a single case and others have very few. Let's keep only crops with at least 4 cases:
 
-#### Excluding levels with N < 4:
+```{r crop}
+sel.crop <- keep.levels(data$crop)
+sel.crop
 
-
-```{r crop2}
-sel<-crop.mod$bylevs[crop.mod$k.w > 3]
-
-crop2.mod<-update(overall.mod,
-                      subset = crop %in% sel,
-                      byvar = crop)
-summary(crop2.mod)
-forest(crop2.mod,
-            comb.random = TRUE,
-            layout = "subgroup",
-            overall = FALSE,
-            prediction = FALSE,
-            hetstat = FALSE,
-            xlim=c(-1,2))
+crop.mod <- update(overall.mod,
+                   subset = crop %in% sel.crop,
+                   subgroup = crop)
+summary(crop.mod)
+forest(crop.mod,
+       layout = "subgroup",
+       overall = FALSE,
+       prediction = FALSE,
+       hetstat = FALSE,
+       xlim = c(-1, 2))
 ```
 
 ## Examining experiment effects
 
 ```{r exper}
-exp.mod<-update(overall.mod,
-                      byvar = experiment)
+table(data$experiment)
+exp.mod <- update(overall.mod,
+                  subgroup = experiment)
 summary(exp.mod)
 forest(exp.mod,
-            comb.random = TRUE,
-            layout = "subgroup",
-            overall = FALSE,
-            prediction = FALSE,
-            hetstat = FALSE,
-            xlim=c(-0.5,2))
+       layout = "subgroup",
+       overall = FALSE,
+       prediction = FALSE,
+       hetstat = FALSE,
+       xlim = c(-0.5, 2))
 ```
 
 
 ## Examining agriculture effects
 
 ```{r agric}
-agric.mod<-update(overall.mod,
-                      byvar = agriculture)
+table(data$agriculture)
+agric.mod <- update(overall.mod,
+                    subgroup = agriculture)
 summary(agric.mod)
 forest(agric.mod,
-            comb.random = TRUE,
-            layout = "subgroup",
-            overall = FALSE,
-            prediction = FALSE,
-            hetstat = FALSE,
-            xlim=c(-1,1.5))
+       layout = "subgroup",
+       overall = FALSE,
+       prediction = FALSE,
+       hetstat = FALSE,
+       xlim = c(-1, 1.5))
 ```
 
 
 ## Examining pest effects
 
 ```{r pest}
-pest.mod<-update(overall.mod,
-                      byvar = pest)
+table(data$pest)
+pest.mod <- update(overall.mod,
+                   subgroup = pest)
 summary(pest.mod)
 forest(pest.mod,
-            comb.random = TRUE,
-            layout = "subgroup",
-            overall = FALSE,
-            prediction = FALSE,
-            hetstat = FALSE,
-            xlim=c(-0.5,2))
+       layout = "subgroup",
+       overall = FALSE,
+       prediction = FALSE,
+       hetstat = FALSE,
+       xlim = c(-0.5, 2))
 ```
+
+
+## Going further: non-independent effect sizes (multilevel meta-analysis)
+
+So far, we treated our 57 cases as if they were independent. But they come from only 28 papers, and cases from the same paper share authors, sites, methods and sometimes the same control group. Ignoring this makes our standard errors **too small** (pseudo-replication, as we saw in the mixed models lessons).
+
+A real meta-analysis should account for this using a **multilevel model**, with cases nested within papers. We will use the `metafor` package:
+
+```{r ml_data}
+#Calculating effect sizes (Hedges' g) and their sampling variances
+es <- escalc(measure = "SMD",
+             m1i = Xe, sd1i = Se, n1i = Ne,
+             m2i = Xc, sd2i = Sc, n2i = Nc,
+             data = data)
+
+#Sampling errors of cases from the same paper are probably correlated.
+#We assume a correlation of 0.5 (a common default when it is unknown)
+V <- vcalc(vi, cluster = paperID, obs = caseID, rho = 0.5, data = es)
+```
+
+Now we fit the multilevel model, with random effects for papers and for cases within papers:
+
+```{r ml_model}
+ml.mod <- rma.mv(yi, V,
+                 random = ~ 1 | paperID/caseID,
+                 data = es,
+                 test = "t")
+ml.mod
+```
+
+As a final safeguard, we use **cluster-robust standard errors** (by paper), which remain valid even if our assumed correlation (0.5) is wrong:
+
+```{r ml_robust}
+ml.rob <- robust(ml.mod, cluster = paperID, clubSandwich = TRUE)
+ml.rob
+```
+
+Let's compare both approaches:
+
+```{r ml_compare}
+data.frame(model = c("Classic random-effects (meta)", "Multilevel + robust SE (metafor)"),
+           g = round(c(overall.mod$TE.random, ml.rob$b[1]), 3),
+           lower = round(c(overall.mod$lower.random, ml.rob$ci.lb), 3),
+           upper = round(c(overall.mod$upper.random, ml.rob$ci.ub), 3),
+           p = signif(c(overall.mod$pval.random, ml.rob$pval), 3))
+```
+
+The overall effect remains positive and significant, but the confidence interval is wider: this is the *honest* uncertainty once we acknowledge that we have 28 papers, not 57 independent studies.
+
+#### Small-study effects in the multilevel model
+
+We can also test for funnel plot asymmetry in the multilevel model, adding the sample-size based SE as a moderator (a multilevel version of the Pustejovsky test):
+
+```{r ml_egger}
+es$se.n <- sqrt(1/es$Ne + 1/es$Nc)
+ml.egger <- rma.mv(yi, V, mods = ~ se.n,
+                   random = ~ 1 | paperID/caseID,
+                   data = es, test = "t")
+robust(ml.egger, cluster = paperID, clubSandwich = TRUE)
+```
+
+The slope for `se.n` is not significant (although marginal), so there is no clear evidence of small-study effects. Note that the intercept (the expected effect of an infinitely large study) is close to zero: with only 28 papers this test has low power, so it is good practice to report it together with the sensitivity analyses above.
+
+#### Moderators in the multilevel model
+
+Moderators are added with `mods`. Here we test the experiment type, using cluster-robust inference:
+
+```{r ml_mods}
+ml.exp <- rma.mv(yi, V, mods = ~ experiment,
+                 random = ~ 1 | paperID/caseID,
+                 data = es, test = "t")
+robust(ml.exp, cluster = paperID, clubSandwich = TRUE)
+```
+
+Look at the degrees of freedom (`df¹`): only about 2! Why? Let's count **papers**, not cases:
+
+```{r ml_mods_papers}
+tapply(es$paperID, es$experiment, function(x) length(unique(x)))
+```
+
+The 7 attraction cases come from only **3 papers**. The multilevel model recognizes that we have very little independent information about attraction experiments, so it cannot tell whether they differ from exclusion experiments. When the robust degrees of freedom are below 4, the test is unreliable and should not be interpreted (Tipton 2015). The k ≥ 4 rule we used in the subgroup analyses is a good start, but the **number of papers per level** matters too.
+
+Try it yourself with `zone`, `agriculture`, `pest` or `crop` (remember to exclude levels with k < 4!). Compare the results with the subgroup analyses above. Are the conclusions the same?
 
 
 ## Further reading
 
 Wanna explore more about meta-analysis? Check Mathias Harrer's guide: https://doing-meta.guide
+
+- Pustejovsky & Rodgers (2019) Testing for funnel plot asymmetry of standardized mean differences. *Research Synthesis Methods* 10: 57-71.
+- Nakagawa et al. (2022) Methods for testing publication bias in ecological and evolutionary meta-analyses. *Methods in Ecology and Evolution* 13: 4-21.
+- Tipton E (2015) Small sample adjustments for robust variance estimation with meta-regression. *Psychological Methods* 20: 375-393.
+- Viechtbauer W (2010) Conducting meta-analyses in R with the metafor package. *Journal of Statistical Software* 36: 1-48.
 
 
 ## Session
