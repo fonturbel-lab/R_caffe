@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1090 735" width="1090" height="735" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="ti de">
+<title id="ti">How the lessons connect: the road to SEM</title>
+<desc id="de">Linear regression (08) leads to GLM (11), which leads to mixed models (14) and Bayesian models with brms (22). Lessons 11, 14 and 22 all feed into structural equation modeling (23). The same mistletoe dataset is used in lessons 11, 15, 22 and 23.</desc>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8a8a"/></marker></defs>
+<rect x="0.5" y="0.5" width="1089" height="734" rx="14" fill="#ffffff" stroke="#e7e7e7"/>
+<text x="30" y="48" font-size="28" fill="#191919" font-weight="700" text-anchor="start" >How the lessons connect: the road to SEM</text>
+<text x="30" y="76" font-size="17" fill="#666666" font-weight="400" text-anchor="start" >Structural Equation Modeling (lesson 23) puts the models from earlier lessons together in one causal network</text>
+<path d="M195 266H307" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<path d="M480 266H592" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<path d="M765 266H882" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<text x="250" y="234" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >counts and</text>
+<text x="250" y="254" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >proportions</text>
+<text x="535" y="234" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >random</text>
+<text x="535" y="254" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >effects</text>
+<text x="822" y="234" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >GLMM for</text>
+<text x="822" y="254" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >fruit removal</text>
+<path d="M397 220V154Q397 140 411 140H961Q975 140 975 154V212" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<text x="686" y="128" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >negative binomial GLMs for visits, crop size and seedlings</text>
+<path d="M682 312V412" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<text x="694" y="370" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >hierarchical models</text>
+<path d="M397 312V452Q397 466 411 466H592" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<text x="500" y="454" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >same GLM, plus priors</text>
+<path d="M765 466H961Q975 466 975 452V320" fill="none" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/>
+<text x="868" y="454" font-size="16" fill="#444444" font-weight="400" text-anchor="middle" >Bayesian SEM</text>
+<rect x="30" y="220" width="165" height="92" rx="10" fill="#ffffff" stroke="#c2c2c2" stroke-width="1.5"/>
+<rect x="42" y="233" width="7" height="66" rx="3.5" fill="#257de0"/>
+<text x="60" y="247" font-size="14" fill="#666666" font-weight="400" text-anchor="start" >Lesson 08 · Part 1</text>
+<text x="60" y="271" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >Linear</text>
+<text x="60" y="294" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >regression</text>
+<rect x="315" y="220" width="165" height="92" rx="10" fill="#ffffff" stroke="#c2c2c2" stroke-width="1.5"/>
+<rect x="327" y="233" width="7" height="66" rx="3.5" fill="#f47230"/>
+<text x="345" y="247" font-size="14" fill="#666666" font-weight="400" text-anchor="start" >Lesson 11 · Part 2</text>
+<text x="345" y="271" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >GLM</text>
+<text x="345" y="294" font-size="18" fill="#191919" font-weight="700" text-anchor="start" ></text>
+<rect x="600" y="220" width="165" height="92" rx="10" fill="#ffffff" stroke="#c2c2c2" stroke-width="1.5"/>
+<rect x="612" y="233" width="7" height="66" rx="3.5" fill="#f47230"/>
+<text x="630" y="247" font-size="14" fill="#666666" font-weight="400" text-anchor="start" >Lesson 14 · Part 2</text>
+<text x="630" y="271" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >Mixed models</text>
+<text x="630" y="294" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >(GLMM)</text>
+<rect x="890" y="220" width="170" height="92" rx="10" fill="#ffffff" stroke="#c2c2c2" stroke-width="1.5"/>
+<rect x="902" y="233" width="7" height="66" rx="3.5" fill="#00b894"/>
+<text x="920" y="247" font-size="14" fill="#666666" font-weight="400" text-anchor="start" >Lesson 23 · Part 4</text>
+<text x="920" y="271" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >SEM</text>
+<text x="920" y="294" font-size="18" fill="#191919" font-weight="700" text-anchor="start" ></text>
+<rect x="600" y="420" width="165" height="92" rx="10" fill="#ffffff" stroke="#c2c2c2" stroke-width="1.5"/>
+<rect x="612" y="433" width="7" height="66" rx="3.5" fill="#00b894"/>
+<text x="630" y="447" font-size="14" fill="#666666" font-weight="400" text-anchor="start" >Lesson 22 · Part 4</text>
+<text x="630" y="471" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >Bayesian</text>
+<text x="630" y="494" font-size="18" fill="#191919" font-weight="700" text-anchor="start" >with brms</text>
+<rect x="30" y="560" width="1030" height="145" rx="10" fill="#f5f5f5"/>
+<text x="50" y="590" font-size="17" fill="#191919" font-weight="700" text-anchor="start" >One dataset, four lessons:</text>
+<text x="268" y="590" font-size="17" fill="#444444" font-weight="400" text-anchor="start" >the mistletoe <tspan font-style="italic">Tristerix corymbosus</tspan>, its pollinator and its seed disperser</text>
+<path d="M60 630H820" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="60" cy="630" r="9" fill="#f47230" stroke="#f5f5f5" stroke-width="3"/>
+<text x="76" y="622" font-size="15" fill="#191919" font-weight="700" text-anchor="start" >Lesson 11</text>
+<text x="52" y="662" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >GLMs of animal</text>
+<text x="52" y="683" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >visits</text>
+<circle cx="313" cy="630" r="9" fill="#f47230" stroke="#f5f5f5" stroke-width="3"/>
+<text x="329" y="622" font-size="15" fill="#191919" font-weight="700" text-anchor="start" >Lesson 15</text>
+<text x="305" y="662" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >Spatial models of</text>
+<text x="305" y="683" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >crop size</text>
+<circle cx="566" cy="630" r="9" fill="#00b894" stroke="#f5f5f5" stroke-width="3"/>
+<text x="582" y="622" font-size="15" fill="#191919" font-weight="700" text-anchor="start" >Lesson 22</text>
+<text x="558" y="662" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >Bayesian models of</text>
+<text x="558" y="683" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >visits and fruit removal</text>
+<circle cx="820" cy="630" r="9" fill="#00b894" stroke="#f5f5f5" stroke-width="3"/>
+<text x="836" y="622" font-size="15" fill="#191919" font-weight="700" text-anchor="start" >Lesson 23</text>
+<text x="812" y="662" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >The whole network,</text>
+<text x="812" y="683" font-size="16" fill="#444444" font-weight="400" text-anchor="start" >flowers to seedlings</text>
+</svg>
