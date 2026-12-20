@@ -73,6 +73,11 @@ This repository presents a comprehensive R course intended for self-learning and
 - Probability Theory, Distributions, and Summary Statistics (English version: `lessons/English/`)
 
 
+### How the lessons connect
+
+![Map of how lessons 8, 11, 14 and 22 lead to structural equation modeling in lesson 23, and of the four lessons that share the mistletoe dataset](images/lesson_map.svg)
+
+
 This first edition (c) 2022-2026 is composed by 23 lessons plus bonus content, but more lessons are expected to be added in the near future. If you have any suggestions, please let me know.
 
 
