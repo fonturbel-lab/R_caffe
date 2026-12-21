@@ -1,0 +1,608 @@
+---
+title: "Sampling and Experimental Design"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(lme4)       # mixed-effects models
+library(lmerTest)   # p-values for mixed-effects models
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Design comes before statistics
+
+In 1938, Ronald Fisher told an audience of statisticians that consulting a statistician after an experiment is finished is often like asking for a *post mortem* examination: perhaps they can say what the experiment died of. Almost a century later, this is still the most useful advice of this course. A wrong analysis can be repeated in an afternoon. A wrong design cannot be repaired, no matter how sophisticated the model is.
+
+This is the first of three connected theory lessons:
+
+1. **Sampling and experimental design** (this one): how to obtain data that can answer our question.
+2. **Hypothesis testing and inference** (`hypothesis_testing.Rmd`): what we can conclude from those data.
+3. **Statistical power and sample size** (`statistical_power.Rmd`): how much data we need.
+
+There is one idea that connects this lesson with most of the numbered lessons of the course: **independence**. Nested ANOVA (lesson 05), repeated measures (lesson 06), mixed models (lesson 14), spatial models (lesson 15), restricted permutations (lesson 16), time series (lesson 19), and multilevel meta-analysis (lesson 21) look like very different topics, but all of them deal with the same problem: observations that are not independent of each other.
+
+# From the question to the units
+
+## Population, sample, and inference
+
+We are rarely interested in the 30 plants we measured. We measured them to learn something about all the plants we did not measure. Some definitions:
+
+- **Target population**: all the elements we want to draw conclusions about (e.g., all the *Tristerix corymbosus* plants in the Valdivian rainforest).
+- **Sampled population**: the elements that actually had a chance of being included in our sample (e.g., the plants less than 50 m away from a trail in one reserve).
+- **Sample**: the elements we measured.
+- **Parameter**: a fixed and unknown value that describes the population (e.g., $\mu$).
+- **Estimator**: the rule we use to approximate the parameter from the sample (e.g., $\bar{X}$).
+
+Statistics only takes us from the sample to the *sampled* population. The step from there to the *target* population is a biological argument, and we must justify it.
+
+## Three units that are often confused
+
+| Unit | Definition | Example: warming experiment |
+|------|------------|------------------------------|
+| **Experimental unit** | The smallest unit that independently receives a treatment | The open-top chamber |
+| **Sampling unit** | The unit we select and visit | The plant within the chamber |
+| **Observational unit** | The unit on which we take the measurement | The flower within the plant |
+
+> **Key rule:** The sample size ($n$) for testing a treatment is the number of **experimental units**, not the number of measurements. If we have 4 warmed chambers and 4 controls, with 20 plants each and 5 flowers per plant, we have 800 measurements, but $n = 4$ per treatment.
+
+In observational studies nobody assigns treatments, but the rule is the same: the replicate is the unit at which the predictor varies. If we compare forests with plantations, the replicate is the site, not the camera trap.
+
+## Bias and precision
+
+An estimator can fail in two ways. For an estimator $\hat{\theta}$ of a parameter $\theta$:
+
+$$\text{MSE}(\hat{\theta}) = \underbrace{\left(E[\hat{\theta}] - \theta\right)^2}_{\text{bias}^2} + \underbrace{\text{Var}(\hat{\theta})}_{\text{imprecision}}$$
+
+```{r bias-precision, fig.width=10, fig.height=3.6}
+# Each point is the estimate obtained in one hypothetical study
+scenarios <- expand.grid(bias = c(0, 1.6), sd = c(0.3, 0.9))
+scenarios$label <- c("Unbiased and precise", "Biased but precise",
+                     "Unbiased but imprecise", "Biased and imprecise")
+
+targets <- bind_rows(lapply(1:4, function(i) {
+  data.frame(x = rnorm(30, scenarios$bias[i], scenarios$sd[i]),
+             y = rnorm(30, scenarios$bias[i], scenarios$sd[i]),
+             label = scenarios$label[i])
+}))
+targets$label <- factor(targets$label, levels = scenarios$label)
+
+circles <- bind_rows(lapply(1:3, function(r) {
+  a <- seq(0, 2 * pi, length.out = 200)
+  data.frame(x = r * cos(a), y = r * sin(a), r = r)
+}))
+
+ggplot(targets, aes(x, y)) +
+  geom_path(data = circles, aes(group = r), color = "grey70") +
+  geom_point(color = "#2E86AB", alpha = 0.7, size = 1.8) +
+  annotate("point", x = 0, y = 0, shape = 3, size = 4, color = "firebrick") +
+  facet_wrap(~label, nrow = 1) +
+  coord_equal() +
+  theme_void(base_size = 13) +
+  theme(strip.text = element_text(margin = margin(b = 6)))
+```
+
+The red cross is the true value. There is an important asymmetry here:
+
+- **Imprecision** decreases with sample size, as $SE = \sigma / \sqrt{n}$ (see the probability lesson).
+- **Bias does not decrease with sample size.** A larger biased sample only makes us more confident in the wrong answer.
+
+This is why *how* we sample is more important than *how much* we sample.
+
+# How to choose the sample
+
+## Main sampling strategies
+
+| Strategy | How it works | When to use it | Be careful with |
+|----------|--------------|----------------|-----------------|
+| **Simple random** | Every unit has the same probability of being selected | Homogeneous areas, complete list of units | May leave large areas unsampled by chance |
+| **Systematic** | One unit every fixed distance or time, with a random start | Transects, grids, monitoring | Periodic patterns that match the interval |
+| **Stratified** | Random sampling within previously defined strata | Known heterogeneity (habitats, elevation) | Strata must be defined *before* sampling |
+| **Cluster** | Groups are selected at random, and units are measured within them | Scattered units, expensive travel | Units of the same cluster are not independent |
+| **Convenience** | We measure what is easy to reach | Pilot studies, testing methods | Cannot be generalized: unknown bias |
+
+Let's see them on a map. We will simulate a landscape with 900 cells in which bird abundance increases from left to right (e.g., along an elevation gradient):
+
+```{r landscape}
+set.seed(2025)
+land <- expand.grid(x = 1:30, y = 1:30)
+land$stratum <- cut(land$x, breaks = c(0, 10, 20, 30),
+                    labels = c("Low", "Mid", "High"))
+land$abundance <- rpois(nrow(land), lambda = 2 + 0.5 * land$x)
+
+true_mean <- mean(land$abundance)
+true_mean
+```
+
+As this is a simulation, we know the true mean abundance (`r round(true_mean, 2)` birds per cell). Now we will write one function per strategy. All of them select 30 cells:
+
+```{r sampling-functions}
+# Each function returns the row numbers of the selected cells
+s_random <- function() sample(nrow(land), 30)
+
+s_systematic <- function() {
+  # Regular grid with a random start: one cell every 5 columns and 6 rows
+  cols <- seq(sample(5, 1), 30, by = 5)
+  rows <- seq(sample(6, 1), 30, by = 6)
+  which(land$x %in% cols & land$y %in% rows)
+}
+
+s_stratified <- function() {
+  unlist(lapply(levels(land$stratum),
+                function(s) sample(which(land$stratum == s), 10)))
+}
+
+s_cluster <- function() {
+  # 3 clusters of 10 neighboring cells (2 columns x 5 rows)
+  cl <- interaction(ceiling(land$x / 2), ceiling(land$y / 5))
+  which(cl %in% sample(levels(cl), 3))
+}
+
+s_convenience <- function() {
+  # Cells close to the road, which is on the left side
+  sample(which(land$x <= 6), 30)
+}
+
+strategies <- list("Simple random" = s_random, "Systematic" = s_systematic,
+                   "Stratified" = s_stratified, "Cluster" = s_cluster,
+                   "Convenience" = s_convenience)
+```
+
+```{r sampling-maps, fig.width=11, fig.height=3.4}
+set.seed(7)
+maps <- bind_rows(lapply(names(strategies), function(s) {
+  data.frame(land[strategies[[s]](), c("x", "y")], strategy = s)
+}))
+maps$strategy <- factor(maps$strategy, levels = names(strategies))
+
+ggplot(land, aes(x, y)) +
+  geom_raster(aes(fill = abundance)) +
+  geom_point(data = maps, color = "black", fill = "white", shape = 21, size = 2) +
+  facet_wrap(~strategy, nrow = 1) +
+  scale_fill_gradient(low = "#EAF3F7", high = "#2E86AB") +
+  coord_equal() +
+  labs(x = NULL, y = NULL, fill = "Abundance") +
+  theme(axis.text = element_blank(), axis.ticks = element_blank(),
+        legend.position = "bottom")
+```
+
+## Which one works better?
+
+Let's repeat each strategy 2,000 times and see how close to the truth we get:
+
+```{r sampling-comparison, fig.height=4.5}
+set.seed(2025)
+sim_samples <- bind_rows(lapply(names(strategies), function(s) {
+  data.frame(strategy = s,
+             estimate = replicate(2000, mean(land$abundance[strategies[[s]]()])))
+}))
+sim_samples$strategy <- factor(sim_samples$strategy, levels = rev(names(strategies)))
+
+ggplot(sim_samples, aes(estimate, strategy)) +
+  geom_boxplot(fill = "#2E86AB", alpha = 0.5, outlier.size = 0.4) +
+  geom_vline(xintercept = true_mean, color = "firebrick", linetype = 2) +
+  labs(x = "Estimated mean abundance", y = NULL,
+       title = "Same effort, different results",
+       subtitle = "2,000 simulated studies of 30 cells each | Dashed line: true mean")
+```
+
+```{r sampling-table}
+samp_table <- sim_samples %>%
+  group_by(strategy) %>%
+  summarise(bias = mean(estimate) - true_mean,
+            sd = sd(estimate),
+            rmse = sqrt(mean((estimate - true_mean)^2))) %>%
+  arrange(rmse)
+
+knitr::kable(samp_table, digits = 2,
+             caption = "Bias, variability, and total error (RMSE) of each strategy")
+```
+
+There are three lessons here:
+
+1. **Convenience sampling is biased**, and there is nothing in the data that tells us so. Its estimates are even very consistent with each other!
+2. **Stratified sampling is more precise than simple random sampling**, with the same effort, because each stratum is always represented.
+3. **Cluster sampling is unbiased but imprecise**: 30 cells in 3 clusters do not carry the same information as 30 scattered cells. We will come back to this below.
+
+For $H$ strata, with $W_h$ being the proportion of the area that belongs to stratum $h$, the estimator and its variance are:
+
+$$\bar{X}_{st} = \sum_{h=1}^{H} W_h \bar{X}_h \qquad\qquad \text{Var}(\bar{X}_{st}) = \sum_{h=1}^{H} W_h^2 \frac{\sigma_h^2}{n_h}$$
+
+Only the variance *within* strata appears in the formula. The differences *between* strata, which are the main problem of a heterogeneous area, disappear.
+
+> **Imperfect detection:** Not recording a species does not mean that it was absent. If detection differs between habitats (e.g., birds are easier to see in open areas), the comparison is biased even with a perfect sampling design. Repeated visits to each site allow us to estimate detection probability.
+
+# Observing or experimenting?
+
+There are two random processes in a study, and they serve different purposes:
+
+- **Random sampling** (which units are included) allows us to **generalize** to the population.
+- **Random assignment** (which treatment each unit receives) allows us to attribute differences to the treatment, that is, to make **causal** claims.
+
+|  | Treatments assigned at random | Treatments not assigned at random |
+|--|------------------------------|-----------------------------------|
+| **Units selected at random** | Causal conclusions, valid for the population | Associations, valid for the population |
+| **Units not selected at random** | Causal conclusions, valid for the units studied | Associations, valid for the units studied |
+
+Most field studies in ecology are in the right column. We cannot assign fire or deforestation at random. This does not make them bad studies, but there may be **confounding variables**: plantations may have different fauna from native forests because of the trees, or because plantations were established in flatter and more accessible sites.
+
+## Before-After-Control-Impact (BACI)
+
+When we study a disturbance that we do not control, comparing *before and after* confounds the impact with any other temporal change, and comparing *control and impact* confounds it with any previous difference. The **BACI** design combines both comparisons:
+
+```{r baci, fig.height=4.2}
+baci <- data.frame(
+  period = factor(rep(c("Before", "After"), 3), levels = c("Before", "After")),
+  site = rep(c("Control", "Impact", "Impact (expected without disturbance)"), each = 2),
+  y = c(20, 17, 15, 6, 15, 12)
+)
+
+ggplot(baci, aes(period, y, group = site, color = site, linetype = site)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 3) +
+  annotate("segment", x = 2.06, xend = 2.06, y = 11.7, yend = 6.3,
+           arrow = arrow(length = unit(0.2, "cm"), ends = "both")) +
+  annotate("text", x = 2.1, y = 9, label = "Effect of\nthe impact", hjust = 0) +
+  scale_color_manual(values = c("#2E86AB", "firebrick", "grey50")) +
+  scale_linetype_manual(values = c(1, 1, 2)) +
+  coord_cartesian(xlim = c(1.2, 2.3), ylim = c(0, 22)) +
+  labs(x = NULL, y = "Species richness", color = NULL, linetype = NULL,
+       title = "BACI design",
+       subtitle = "Hypothetical data") +
+  theme(legend.position = "bottom")
+```
+
+The effect is the **interaction** between period and site type (remember lesson 05):
+
+$$\text{Effect} = (\bar{X}_{IA} - \bar{X}_{IB}) - (\bar{X}_{CA} - \bar{X}_{CB})$$
+
+where $I$ and $C$ are the impact and control sites, and $B$ and $A$ are before and after. In this example, richness decreased by 9 species in the impact site, but 3 of them would have been lost anyway, so the effect is $-6$ species. A good BACI design also has several control sites and several sampling dates in each period.
+
+# Principles of experimental design
+
+## Control, replication, randomization, and blocking
+
+| Principle | What it does | What happens without it |
+|-----------|--------------|-------------------------|
+| **Control** | Provides a reference for comparison | We cannot tell the treatment from the passage of time or from the manipulation itself |
+| **Replication** | Allows us to estimate natural variability | There is no error term, so there is no valid test |
+| **Randomization** | Distributes unknown differences among treatments | Hidden biases, confounded with the treatment |
+| **Blocking** | Removes known sources of variation | Lower precision and lower power |
+
+> *Block what you can, randomize what you cannot.* This is the classic advice of Box, Hunter & Hunter.
+
+A **procedural control** is often necessary too. If we exclude pollinators with a mesh bag, the bag also changes temperature and humidity. We need flowers with a bag that allows pollinators to enter.
+
+## Randomizing in R
+
+"At random" does not mean "without thinking about it". People are very bad at generating random sequences, so let R do it:
+
+```{r randomize}
+set.seed(123)
+
+# Completely randomized design: 24 plants, 3 treatments (lesson 04)
+crd <- data.frame(plant = 1:24,
+                  treatment = sample(rep(c("Control", "Water", "Nutrients"), each = 8)))
+table(crd$treatment)
+
+# Randomized block design: 8 blocks, the 3 treatments in random order within each one
+rbd <- data.frame(block = rep(1:8, each = 3), position = rep(1:3, 8))
+rbd$treatment <- unlist(lapply(1:8, function(b) {
+  sample(c("Control", "Water", "Nutrients"))
+}))
+head(rbd, 6)
+```
+
+```{r layout, fig.width=10, fig.height=3.8}
+crd$block <- rep(1:8, each = 3)
+crd$position <- rep(1:3, 8)
+
+layouts <- bind_rows(
+  crd %>% select(block, position, treatment) %>% mutate(design = "Completely randomized"),
+  rbd %>% mutate(design = "Randomized blocks")
+)
+
+ggplot(layouts, aes(block, position, fill = treatment)) +
+  geom_tile(color = "white", linewidth = 1.2) +
+  facet_wrap(~design) +
+  scale_fill_manual(values = c("grey75", "#F2A541", "#2E86AB")) +
+  scale_x_continuous(breaks = 1:8) +
+  coord_equal() +
+  labs(x = "Position along the slope", y = NULL, fill = NULL,
+       title = "The same 24 plants under two designs") +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank(),
+        panel.grid = element_blank(), legend.position = "bottom")
+```
+
+In the completely randomized design, some parts of the slope may have the same treatment twice or lack a treatment, just by chance. With blocks, each part of the slope has the three treatments.
+
+## How much do we gain by blocking?
+
+Let's simulate an experiment in which soil moisture changes a lot along the slope, and compare the two analyses:
+
+```{r blocking-gain}
+set.seed(2025)
+one_experiment <- function(sd_block = 3, sd_error = 1.5, effect = 2) {
+  d <- expand.grid(block = factor(1:8), treatment = c("Control", "Water"))
+  block_effect <- rnorm(8, 0, sd_block)
+  d$growth <- 10 + block_effect[d$block] +
+    effect * (d$treatment == "Water") + rnorm(16, 0, sd_error)
+  c(ignoring_blocks = anova(lm(growth ~ treatment, d))["treatment", "Pr(>F)"],
+    with_blocks     = anova(lm(growth ~ block + treatment, d))["treatment", "Pr(>F)"])
+}
+
+p_block <- replicate(1000, one_experiment())
+power_block <- rowMeans(p_block < 0.05)
+round(power_block, 2)
+```
+
+These are exactly the same data. The treatment effect was detected in `r round(100 * power_block["ignoring_blocks"])`% of the experiments when we ignored the blocks, and in `r round(100 * power_block["with_blocks"])`% when we included them. The blocks explained the variation due to the slope, which otherwise goes to the error term. This percentage is the **statistical power**, the topic of the third lesson.
+
+Two practical notes:
+
+- If you blocked in the field, **include the block in the model**. The analysis must follow the design.
+- Blocks help only if they capture real variation. Blocks that are all alike just cost degrees of freedom.
+
+# Pseudoreplication
+
+## What is it?
+
+Stuart Hurlbert (1984) reviewed the field experiments published in ecology and found that a large proportion of them had the same problem, which he called **pseudoreplication**: using inferential statistics to test for treatment effects when treatments are not replicated, or replicates are not statistically independent.
+
+| Type | Description | Example | Solution |
+|------|-------------|---------|----------|
+| **Simple** | One experimental unit per treatment, with many measurements | 50 plants in one burned site vs. 50 plants in one unburned site | More sites. No analysis can solve it |
+| **Temporal** | The same units are measured several times, as if they were different | 10 plants measured every week for 8 weeks, $n = 80$ | Repeated measures (06), mixed models (14) |
+| **Sacrificial** | There are true replicates, but the analysis ignores them | 4 sites per habitat with 20 plants each, analyzed with $n = 80$ | Nested ANOVA (05), mixed models (14) |
+
+## Why is it a problem?
+
+Two plants from the same site are more similar to each other than two plants from different sites. We measure this similarity using the **intraclass correlation**:
+
+$$\rho = \frac{\sigma^2_{between}}{\sigma^2_{between} + \sigma^2_{within}}$$
+
+If we measure $m$ plants in each site, the variance of the mean is inflated by the **design effect** ($DE$), and the information in our $N$ observations is equivalent to a smaller **effective sample size**:
+
+$$DE = 1 + (m - 1)\rho \qquad\qquad n_{eff} = \frac{N}{DE}$$
+
+```{r neff, fig.height=4.5}
+neff_data <- expand.grid(m = 1:50, rho = c(0, 0.05, 0.2, 0.5))
+neff_data$neff <- 8 * neff_data$m / (1 + (neff_data$m - 1) * neff_data$rho)
+
+ggplot(neff_data, aes(m, neff, color = factor(rho))) +
+  geom_line(linewidth = 1.1) +
+  coord_cartesian(ylim = c(0, 200)) +
+  scale_color_manual(values = c("grey60", "#2E86AB", "#A23B72", "firebrick")) +
+  labs(x = "Plants measured per site (m)", y = "Effective sample size",
+       color = expression(rho),
+       title = "Measuring more plants in the same sites has a limit",
+       subtitle = "8 sites in total")
+```
+
+With $\rho = 0.2$, measuring 50 plants at each of 8 sites gives us 400 plants, but they are worth only `r round(400 / (1 + 49 * 0.2))` independent ones. No matter how many plants we measure, we will never exceed $8 / 0.2 = 40$.
+
+## Finding differences where there are none
+
+What happens to our tests? Let's simulate two habitats that are **identical**, with 4 sites per habitat and 20 plants per site. Every significant result will be a false positive, and we expect 5% of them:
+
+```{r pseudorep-simulation}
+set.seed(2025)
+one_study <- function(n_sites = 4, n_plants = 20, sd_site = 1, sd_plant = 2) {
+  d <- expand.grid(plant = 1:n_plants, site = 1:(2 * n_sites))
+  d$habitat <- ifelse(d$site <= n_sites, "Forest", "Plantation")
+  d$y <- 10 + rnorm(2 * n_sites, 0, sd_site)[d$site] + rnorm(nrow(d), 0, sd_plant)
+
+  site_means <- aggregate(y ~ site + habitat, d, mean)
+  c(all_plants = t.test(y ~ habitat, d, var.equal = TRUE)$p.value,
+    site_means = t.test(y ~ habitat, site_means, var.equal = TRUE)$p.value)
+}
+
+p_pseudo <- replicate(2000, one_study())
+type1 <- rowMeans(p_pseudo < 0.05)
+round(type1, 3)
+```
+
+Using all the plants as if they were independent, we found "significant" differences between identical habitats in **`r round(100 * type1["all_plants"])`%** of the studies. Using one mean value per site, the error rate was `r round(100 * type1["site_means"], 1)`%, as it should be.
+
+A mixed model with site as a random effect (lesson 14) also solves the problem, and it lets us keep all the data:
+
+```{r pseudorep-lmm}
+set.seed(3)
+d <- expand.grid(plant = 1:20, site = factor(1:8))
+d$habitat <- ifelse(as.numeric(d$site) <= 4, "Forest", "Plantation")
+d$y <- 10 + rnorm(8, 0, 1)[d$site] + rnorm(nrow(d), 0, 2)
+
+# Ignoring the sites
+p_ignoring <- t.test(y ~ habitat, data = d, var.equal = TRUE)$p.value
+p_ignoring
+
+# Including the site as a random effect
+mod_site <- lmer(y ~ habitat + (1 | site), data = d)
+anova(mod_site)
+```
+
+The two habitats are identical in this simulation too, but ignoring the sites we would report a "significant" difference (*P* = `r round(p_ignoring, 3)`). With the mixed model, *P* = `r round(anova(mod_site)[["Pr(>F)"]], 2)`. Look at the denominator degrees of freedom (`DenDF`): they are `r round(anova(mod_site)[["DenDF"]])` (8 sites minus 2 habitats) rather than 158. The model knows what the real replicates are.
+
+> **Be careful with singular fits:** With few sites, the model sometimes estimates that the variance among sites is zero, and shows the message `boundary (singular) fit`. In that case, `DenDF` goes back to 158 and we are ignoring the sites again. Always check the random effects with `summary()` and the degrees of freedom. If this happens, comparing the site means is a safer option.
+
+## A real example
+
+In lesson 05 we analyzed cockroach infestation in two valleys (Elqui and Limarí), with two sites per valley and about 10 records per site. Let's see what happens if we ignore the sites:
+
+```{r infestation}
+infest <- read.table("../../data/05-infest.txt", header = TRUE)
+table(infest$valley, infest$site)
+
+# Wrong: each record is a replicate
+naive <- summary(aov(infestation ~ valley, data = infest))[[1]]
+
+# Right: valleys are tested against the variation among sites
+nested <- summary(aov(infestation ~ valley + Error(valley:site), data = infest))
+nested <- nested[["Error: valley:site"]][[1]]
+
+data.frame(analysis = c("Ignoring sites", "Sites as replicates"),
+           F_value = round(c(naive[1, "F value"], nested[1, "F value"]), 1),
+           df_error = c(naive[2, "Df"], nested[2, "Df"]),
+           p_value = signif(c(naive[1, "Pr(>F)"], nested[1, "Pr(>F)"]), 2))
+```
+
+The conclusion is the same because the difference between valleys is very large, but the strength of the evidence is completely different: *P* went from `r format(signif(naive[1, "Pr(>F)"], 2))` to `r round(nested[1, "Pr(>F)"], 3)`. We have 39 records, but only 2 degrees of freedom to compare valleys. With a more modest difference, the conclusion would have changed.
+
+> **How to detect it:** Ask yourself, *"if I wanted one more replicate of this treatment, what would I need to add?"* If the answer is "another site", then the site is your replicate.
+
+Pseudoreplication is not a reason to discard a study. Large disturbances (a volcanic eruption, a megafire) cannot be replicated, and we can still learn a lot from them. What we need is to be honest about the inference: with one burned site, we can say that *this site* differs from the others, but not that *fire* caused the difference.
+
+# How to distribute the effort
+
+Fieldwork is always limited, so we must decide: more sites, or more plants per site? With $a$ sites and $m$ plants per site, the variance of the mean is:
+
+$$\text{Var}(\bar{X}) = \frac{\sigma^2_{between}}{a} + \frac{\sigma^2_{within}}{a \, m}$$
+
+The number of sites ($a$) divides both terms. The number of plants per site ($m$) divides only the second one. Let's see it with a fixed effort of 120 plants:
+
+```{r allocation, fig.height=4.5}
+alloc <- expand.grid(m = c(1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 24, 30, 40),
+                     var_between = c(0.2, 1, 4))
+alloc$a <- 120 / alloc$m
+alloc$se <- sqrt(alloc$var_between / alloc$a + 4 / (alloc$a * alloc$m))
+alloc$label <- paste0("Between-site variance = ", alloc$var_between)
+
+ggplot(alloc, aes(a, se, color = label)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_x_log10(breaks = c(3, 6, 12, 24, 60, 120)) +
+  scale_color_manual(values = c("#2E86AB", "#A23B72", "firebrick")) +
+  labs(x = "Number of sites (total effort: 120 plants)",
+       y = "Standard error of the mean", color = NULL,
+       title = "More sites, fewer plants per site",
+       subtitle = "Within-site variance = 4") +
+  theme(legend.position = "bottom")
+```
+
+From a purely statistical point of view, more sites is always better. In practice, reaching a new site is much more expensive than measuring one more plant. If $c_a$ is the cost of adding a site and $c_m$ is the cost of measuring a plant, the optimal number of plants per site is:
+
+$$m_{opt} = \sqrt{\frac{c_a}{c_m} \times \frac{\sigma^2_{within}}{\sigma^2_{between}}}$$
+
+```{r optimal}
+# Reaching a site takes 120 min, measuring a plant takes 10 min
+cost_site <- 120
+cost_plant <- 10
+sqrt((cost_site / cost_plant) * (4 / 1))   # within variance = 4, between variance = 1
+```
+
+In this case, about 7 plants per site is enough. It is better to use the remaining time to visit another site. The variances can be estimated from a **pilot study** or from published data.
+
+# From the design to the analysis
+
+Each design leads to a different analysis. If you know your design, choosing the lesson is easy:
+
+| Design | What makes it special | Lesson |
+|--------|----------------------|--------|
+| Two independent groups | One factor, two levels | 03 |
+| Completely randomized | One factor, homogeneous units | 04 |
+| Randomized blocks | Known source of variation | 04 |
+| Factorial | Two or more crossed factors, interactions | 05 |
+| Nested | Subsamples within units | 05, 14 |
+| Repeated measures | Same units over time | 06, 14 |
+| With a covariate | Continuous variable that we cannot control | 06 |
+| Counts or proportions | Non-normal response | 11, 12 |
+| Several hierarchical levels | Random effects | 14 |
+| Units with known coordinates | Spatial autocorrelation | 15 |
+| Species composition | Multivariate response, permutations restricted to the design | 16 |
+| Long time series | Temporal autocorrelation | 19 |
+
+# Checklist before going to the field
+
+- [ ] Is the question written in one sentence, with a response variable and a predictor?
+- [ ] What is the target population? Which part of it can I actually sample?
+- [ ] What is the experimental unit? How many do I have **per treatment**?
+- [ ] How will I select the units? Did R (and not me) choose them?
+- [ ] Is there a control? Do I need a procedural control?
+- [ ] Which sources of variation do I already know? Can I use them as blocks or strata?
+- [ ] Which confounding variables should I measure?
+- [ ] Is detection similar among treatments?
+- [ ] Did I write the model that I will fit, *before* collecting the data?
+- [ ] Did I simulate data with that structure and run the analysis? (see the power lesson)
+- [ ] Is the data sheet ready? (see `best_practices.Rmd`)
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: Find the replicate
+
+For each study, identify the experimental unit, the number of replicates per treatment, and any pseudoreplication:
+
+a) Seed germination is compared between two growth chambers, one at 15 °C and one at 25 °C, with 10 Petri dishes of 30 seeds in each.
+b) Ten plants receive nectar supplementation and ten do not. We count the visits to 5 flowers per plant.
+c) Bird richness is measured with 6 point counts in each of 5 forest fragments and 5 continuous forest sites.
+
+## Exercise 2: Change the landscape
+
+Modify the simulated landscape so that abundance does not depend on `x` (use `lambda = 10` for all the cells). Repeat the comparison among sampling strategies. Is stratified sampling still better than simple random sampling? Is convenience sampling still biased? Why?
+
+## Exercise 3: How bad is it?
+
+Use the `one_study()` function to calculate the type I error rate when the analysis ignores the sites, with 5, 20, and 100 plants per site. What happens to the error rate as we measure more plants?
+
+## Exercise 4: Design your own study
+
+You have 20 days of fieldwork to test whether fruit removal by *Dromiciops gliroides* differs between native forests and *Eucalyptus* plantations. You can visit one site per day and measure up to 15 plants per site. Write the complete design (units, number of sites, plants per site, blocks, covariates) and the model that you would fit.
+
+---
+
+# Recommended Readings
+
+- **Hurlbert, S.H.** (1984). Pseudoreplication and the design of ecological field experiments. *Ecological Monographs*, 54, 187-211.
+- **Davies, G.M. & Gray, A.** (2015). Don't let spurious accusations of pseudoreplication limit our ability to learn from natural experiments (and other messy kinds of ecological monitoring). *Ecology and Evolution*, 5, 5295-5304.
+- **Christie, A.P. et al.** (2019). Simple study designs in ecology produce inaccurate estimates of biodiversity responses. *Journal of Applied Ecology*, 56, 2742-2754.
+- **Quinn, G.P. & Keough, M.J.** (2002). *Experimental Design and Data Analysis for Biologists*. Cambridge University Press. Chapters 7-11.
+- **Gotelli, N.J. & Ellison, A.M.** (2013). *A Primer of Ecological Statistics*. 2nd ed. Sinauer. Chapters 6-7.
+- **Underwood, A.J.** (1997). *Experiments in Ecology*. Cambridge University Press.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
