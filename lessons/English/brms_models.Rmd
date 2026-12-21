@@ -1,0 +1,789 @@
+---
+title: "Building Bayesian Models with brms"
+subtitle: "A sequel to lesson 22"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(brms)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(DiagrammeR)   # diagrams
+
+# Up to 4 chains in parallel
+options(mc.cores = min(4, parallel::detectCores()))
+
+# Folder to save the fitted models
+dir.create("fits", showWarnings = FALSE)
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Where we left off
+
+In lesson 22 we learned **how to think** with Bayesian models: Bayes' theorem, priors, the seven steps of the workflow, convergence, shrinkage, and model comparison. It ended with a list of other models that `brms` can fit, but we did not run any of them.
+
+This lesson is about **which model to build**. We will use the same workflow, so please read lesson 22 first. We will fit four models that are difficult or impossible to fit with the classic functions of the previous lessons:
+
+| Model | Question | New idea |
+|-------|----------|----------|
+| 1. Fruit set | Does habitat change the *variability* of fruit set? | Predictors for other parameters, not only for the mean |
+| 2. *Elaenia albiceps* | When does a migratory bird arrive, and how abundant is it? | Cyclic smooths and two processes in one model |
+| 3. Leaf damage | Does warming change the damage classes? | Ordinal responses |
+| 4. Mistletoe recruitment | How do the effects travel through the system? | Several responses at once |
+
+> **Compiling takes time.** Each model needs about one minute to compile the first time. We use the argument `file = "fits/..."` to save each fitted model on the disk, so the next time it is just loaded. With `file_refit = "on_change"`, the model is fitted again only if we change the data, the formula, or the priors.
+
+# Anatomy of a brms model
+
+## From the formula to the posterior
+
+```{r anatomy-diagram, fig.height=2.6, fig.width=9}
+grViz("
+digraph brms {
+  graph [rankdir = LR]
+  node [shape = box, style = filled, fillcolor = '#EAF3F7', fontname = Helvetica]
+  formula [label = 'Formula\n(what depends on what)']
+  family [label = 'Family\n(distribution of the response)']
+  prior [label = 'Priors\n(what we knew before)']
+  data [label = 'Data']
+  stan [label = 'Stan code\n(written by brms)', fillcolor = '#FFF5E6']
+  mcmc [label = 'MCMC sampling\n(NUTS)', fillcolor = '#FFF5E6']
+  post [label = 'Posterior draws', fillcolor = '#D6E9F8']
+  use [label = 'Effects, predictions,\nprobabilities, checks', fillcolor = '#D6E9F8']
+  {formula family prior} -> stan -> mcmc -> post -> use
+  data -> mcmc
+}
+")
+```
+
+We write the first four boxes, and `brms` does the rest. Any model of this lesson can be written with the same structure:
+
+$$
+\begin{aligned}
+y_i &\sim \text{Family}(\mu_i, \phi) && \text{(likelihood)} \\
+g(\mu_i) &= \alpha + \beta x_i + u_{j[i]} && \text{(link function and linear predictor)} \\
+u_j &\sim \mathcal{N}(0, \sigma_u) && \text{(random effects)} \\
+\alpha, \beta, \sigma_u, \phi &\sim \text{Priors}
+\end{aligned}
+$$
+
+And each line has its place in the code:
+
+```{r anatomy-code, eval=FALSE}
+brm(y ~ x + (1 | group),                         # linear predictor and random effects
+    family = negbinomial(link = "log"),          # likelihood and link function
+    prior = c(prior(normal(0, 1), class = "b"),  # slopes (beta)
+              prior(normal(0, 1.5), class = "Intercept"),
+              prior(exponential(1), class = "sd"),     # sigma_u
+              prior(exponential(1), class = "shape")), # phi
+    data = d)
+```
+
+## The vocabulary of the formulas
+
+What makes `brms` so flexible is that all these pieces can be combined in the same model:
+
+| We write... | To include... | Lesson |
+|-------------|---------------|--------|
+| `(1 | site)`, `(1 + x | site)` | Random intercepts, random slopes | 14 |
+| `(1 | site/plant)` | Nested random effects | 05, 14 |
+| `(1 |ID| site)` | Random effects that are correlated among submodels | - |
+| `offset(log(time))` | Sampling effort | 11 |
+| `successes | trials(n)` | Proportions from counts | 11 |
+| `y | se(se)` | Known standard errors (meta-analysis) | 21, 22 |
+| `s(x)`, `t2(x, z)` | Smooth terms | 13 |
+| `gp(x, y)`, `car(W)` | Spatial structure | 15 |
+| `ar(time, gr = site)` | Temporal autocorrelation | 19 |
+| `mi(x)` | Missing data, imputed by the model | - |
+| `(1 | gr(species, cov = A))` | Phylogenetic structure | - |
+| `bf(y ~ x, phi ~ x)` | Predictors for other parameters | Model 1 |
+| `bf(y1 ~ x) + bf(y2 ~ y1)` | Several responses | Model 4 |
+
+# Choosing the family
+
+The family is the most important decision, and it depends on **how the data were generated**, not on how the histogram looks. The question is always the same: *what values could my response take?*
+
+| Response | Example | `family =` | Link of the mean |
+|----------|---------|------------|------------------|
+| Continuous, any value | Temperature difference | `gaussian()` | identity |
+| Continuous, with extreme values | Growth rate with outliers | `student()` | identity |
+| Continuous and positive | Biomass, time | `Gamma(link = "log")`, `lognormal()` | log, identity (of the logarithm) |
+| Positive, with zeros | Abundance index | `hurdle_gamma()` | log |
+| Counts | Visits | `poisson()`, `negbinomial()` | log |
+| Counts with excess zeros | Visits to flowers that may be closed | `zero_inflated_negbinomial()`, `hurdle_negbinomial()` | log |
+| Yes / no | Survival | `bernoulli()` | logit |
+| Successes out of a total | Fruits removed / available | `binomial()`, `beta_binomial()` | logit |
+| Proportion without a total | Cover, leaf area damaged | `Beta()`, `zero_one_inflated_beta()` | logit |
+| Ordered classes | Damage: none, low, high | `cumulative("logit")` | logit |
+| Unordered classes | Type of pollinator | `categorical()` | logit |
+| Angles | Activity time, orientation | `von_mises()` | tan_half |
+
+```{r families, fig.width=10, fig.height=5.5}
+set.seed(2025)
+n <- 20000
+fam <- bind_rows(
+  data.frame(family = "Gamma: positive, skewed", x = rgamma(n, 2, 0.4), type = "c"),
+  data.frame(family = "Hurdle gamma: zeros + positive",
+             x = rbinom(n, 1, 0.65) * rgamma(n, 2, 0.4), type = "c"),
+  data.frame(family = "Beta: proportions", x = rbeta(n, 2, 5), type = "b"),
+  data.frame(family = "Poisson: variance = mean", x = rpois(n, 3), type = "d"),
+  data.frame(family = "Negative binomial: overdispersed",
+             x = rnbinom(n, mu = 3, size = 0.6), type = "d"),
+  data.frame(family = "Cumulative: ordered classes",
+             x = sample(0:4, n, TRUE, c(0.35, 0.28, 0.2, 0.12, 0.05)), type = "d")
+)
+fam$family <- factor(fam$family, levels = unique(fam$family))
+fam <- subset(fam, type == "b" | x <= 15)
+
+ggplot(fam, aes(x)) +
+  geom_histogram(data = subset(fam, type == "c"), binwidth = 0.5, boundary = 0,
+                 fill = "#2E86AB", alpha = 0.7) +
+  geom_histogram(data = subset(fam, type == "b"), binwidth = 0.04, boundary = 0,
+                 fill = "#2E86AB", alpha = 0.7) +
+  geom_bar(data = subset(fam, type == "d"), fill = "#2E86AB", alpha = 0.7, width = 0.7) +
+  facet_wrap(~family, scales = "free") +
+  labs(x = "Response", y = NULL, title = "Simulated data from six families") +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+> **Hurdle or zero-inflated?** In a **hurdle** model, all the zeros come from one process (e.g., the species is not there), and the counts from another one. In a **zero-inflated** model, zeros may come from both: the flower was closed (it could not be visited), or it was open and nobody came. Choose the one that matches your biology.
+
+# Priors on the scale of the link function
+
+In lesson 22 we chose a `normal(0, 1)` prior for the slopes of a count model. Why not a "more objective" one, such as `normal(0, 10)`? Because priors are defined on the scale of the **link function**, where 10 is an enormous number. Let's see what they mean on the scale of the data. We do not need Stan for this:
+
+```{r priors, fig.width=10, fig.height=5.5}
+set.seed(2025)
+sds <- c(1, 2.5, 10)
+prior_sims <- data.frame(
+  prior = factor(rep(paste0("normal(0, ", sds, ")"), each = 20000),
+                 levels = paste0("normal(0, ", sds, ")")),
+  value = rnorm(60000, 0, rep(sds, each = 20000))
+)
+prior_colors <- c("#2E86AB", "#F2A541", "firebrick")
+
+# Log link: a slope multiplies the mean by exp(value)
+p_log <- ggplot(prior_sims, aes(value / log(10), fill = prior)) +
+  geom_histogram(binwidth = 0.5, boundary = 0, show.legend = FALSE) +
+  facet_wrap(~prior) +
+  scale_x_continuous(limits = c(-10, 10), breaks = c(-8, -4, 0, 4, 8),
+                     labels = c("1e-8", "1e-4", "1", "1e+4", "1e+8")) +
+  scale_fill_manual(values = prior_colors) +
+  labs(x = "Times that the mean is multiplied", y = NULL,
+       title = "Slope with a log link")
+
+# Logit link: the intercept is a baseline probability
+p_logit <- ggplot(prior_sims, aes(plogis(value), fill = prior)) +
+  geom_histogram(binwidth = 0.05, boundary = 0, show.legend = FALSE) +
+  facet_wrap(~prior) +
+  scale_fill_manual(values = prior_colors) +
+  labs(x = "Probability", y = NULL, title = "Intercept with a logit link")
+
+p_log / p_logit &
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+```{r priors-table}
+data.frame(
+  prior = c("normal(0, 1)", "normal(0, 2.5)", "normal(0, 10)"),
+  effect_at_1_SD = c(exp(1), exp(2.5), exp(10)),
+  prob_below_1pc_or_above_99pc = round(2 * pnorm(qlogis(0.01), 0, c(1, 2.5, 10)), 3)
+) |>
+  mutate(effect_at_1_SD = paste0("x ", format(round(effect_at_1_SD, 1), big.mark = ",", trim = TRUE)))
+```
+
+A `normal(0, 10)` prior is not neutral at all:
+
+- With a **log link**, it considers that a predictor multiplying the mean by `r format(round(exp(10)), big.mark = ",")` is a perfectly normal event (only one standard deviation away).
+- With a **logit link**, it says that there is a `r round(100 * 2 * pnorm(qlogis(0.01), 0, 10))`% chance that the probability is below 1% or above 99%, *before seeing any data*.
+
+These are reasonable starting points for ecological data, **if the continuous predictors are standardized**:
+
+| Parameter | Link | Starting prior |
+|-----------|------|----------------|
+| Slopes (`b`) | log, logit | `normal(0, 1)` |
+| Intercept | log | `normal(log(typical value), 1)` |
+| Intercept | logit | `normal(0, 1.5)` |
+| Standard deviations (`sd`, `sds`) | log, logit | `exponential(1)` |
+
+They are not universal rules. Always check them with a prior predictive check (`sample_prior = "only"`, lesson 22).
+
+Before fitting the models, let's write a small function that summarizes the convergence of a model. In this document warnings are hidden, so we want the diagnostics to be always visible:
+
+```{r check-function}
+check_fit <- function(fit) {
+  s <- posterior::summarise_draws(fit)
+  np <- nuts_params(fit)
+  data.frame(max_Rhat = round(max(s$rhat, na.rm = TRUE), 3),
+             min_ESS = round(min(c(s$ess_bulk, s$ess_tail), na.rm = TRUE)),
+             divergences = sum(np$Value[np$Parameter == "divergent__"]))
+}
+```
+
+Remember that we want R-hat < 1.01, ESS > 400, and no divergent transitions.
+
+# Model 1: more than the mean
+
+## The problem
+
+Almost every model of this course describes how the **mean** changes. But some ecological questions are about **variability**. Let's think about a plant that is visited by many pollinators in native forests, and by only one in fragments. The mean fruit set may be the same, but in fragments it depends completely on whether that pollinator arrives or not. The mean hides the risk.
+
+Let's simulate this situation, with 60 plants per habitat and a mean fruit set of 0.5 in both:
+
+```{r fruitset-data, fig.height=4}
+set.seed(12)
+fruit <- data.frame(habitat = rep(c("Forest", "Fragment"), each = 60))
+phi_true <- c(Forest = 15, Fragment = 2.5)
+fruit$phi <- phi_true[fruit$habitat]
+fruit$fruit_set <- rbeta(120, 0.5 * fruit$phi, (1 - 0.5) * fruit$phi)
+
+ggplot(fruit, aes(habitat, fruit_set, color = habitat)) +
+  geom_jitter(width = 0.12, height = 0, alpha = 0.7, size = 2, show.legend = FALSE) +
+  stat_summary(fun = mean, geom = "crossbar", width = 0.4, color = "black") +
+  scale_color_manual(values = c("#2E86AB", "#F2A541")) +
+  labs(x = NULL, y = "Fruit set", title = "Same mean, different variability",
+       subtitle = "Simulated data | Line: mean")
+```
+
+```{r fruitset-ttest}
+t.test(fruit_set ~ habitat, data = fruit)$p.value
+```
+
+A comparison of the means tells us that there is no evidence of differences, and we would miss the most interesting part.
+
+## The model
+
+The beta distribution has two parameters: the mean ($\mu$) and the precision ($\phi$). A larger $\phi$ means less variability:
+
+$$
+\begin{aligned}
+y_i &\sim \text{Beta}(\mu_i, \phi_i) \qquad\qquad \text{Var}(y_i) = \frac{\mu_i (1 - \mu_i)}{1 + \phi_i} \\
+\text{logit}(\mu_i) &= \alpha_\mu + \beta_\mu \, \text{habitat}_i \\
+\log(\phi_i) &= \alpha_\phi + \beta_\phi \, \text{habitat}_i
+\end{aligned}
+$$
+
+This is called a **distributional model**. The only new thing is the function `bf()`, with one formula per parameter:
+
+```{r fit1}
+fit_fruit <- brm(
+  bf(fruit_set ~ habitat,     # mean
+     phi ~ habitat),          # precision
+  family = Beta(),
+  prior = c(prior(normal(0, 1), class = "b"),
+            prior(normal(0, 1.5), class = "Intercept"),
+            prior(normal(0, 1.5), class = "b", dpar = "phi"),
+            prior(normal(2, 1), class = "Intercept", dpar = "phi")),
+  data = fruit, seed = 22, refresh = 0,
+  file = "fits/fruit", file_refit = "on_change"
+)
+check_fit(fit_fruit)
+round(fixef(fit_fruit), 2)
+```
+
+The coefficients that start with `phi_` belong to the precision, on the log scale. Let's transform everything into quantities that are easy to understand:
+
+```{r fruitset-posterior, fig.height=4}
+nd <- data.frame(habitat = c("Forest", "Fragment"))
+mu_post <- posterior_epred(fit_fruit, newdata = nd)                 # mean
+phi_post <- posterior_epred(fit_fruit, newdata = nd, dpar = "phi")  # precision
+sd_post <- sqrt(mu_post * (1 - mu_post) / (1 + phi_post))           # standard deviation
+
+post_fruit <- bind_rows(
+  data.frame(par = "Mean fruit set", Forest = mu_post[, 1], Fragment = mu_post[, 2]),
+  data.frame(par = "Standard deviation among plants", Forest = sd_post[, 1],
+             Fragment = sd_post[, 2])
+) |>
+  pivot_longer(c(Forest, Fragment), names_to = "habitat")
+
+ggplot(post_fruit, aes(value, fill = habitat)) +
+  geom_density(alpha = 0.6, color = NA) +
+  facet_wrap(~par, scales = "free") +
+  scale_fill_manual(values = c("#2E86AB", "#F2A541")) +
+  labs(x = "Posterior distribution", y = NULL, fill = NULL) +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank(),
+        legend.position = "bottom")
+```
+
+```{r fruitset-prob}
+sd_ratio <- sd_post[, 2] / sd_post[, 1]
+round(quantile(sd_ratio, c(0.5, 0.025, 0.975)), 2)
+mean(sd_ratio > 1)   # probability that fragments are more variable
+```
+
+Fruit set is `r round(median(sd_ratio), 1)` times more variable in fragments (95% CI: `r round(quantile(sd_ratio, 0.025), 1)` to `r round(quantile(sd_ratio, 0.975), 1)`), whereas the means are similar. Notice that we did not need a special test: we just calculated a new quantity from the posterior draws.
+
+The same idea works for `sigma` in a Gaussian model (**a t-test without the assumption of homogeneous variances**, remember lesson 03), `shape` in a negative binomial, or `zi` in a zero-inflated model.
+
+# Model 2: seasons and two processes
+
+## The data
+
+In lesson 19 we used 13 years of monthly bird abundance in notro and canelo forests. One of the species is *Elaenia albiceps* (fío-fío), a migratory bird that breeds in southern Chile and spends the winter in the north. Let's look at its abundance in the notro forest:
+
+```{r elaenia-data, fig.height=4.2}
+birds <- read.table("../../data/19_bird_data.txt", header = TRUE)
+birds$month_num <- match(birds$month, tolower(month.abb))
+birds$year <- factor(birds$year)
+
+ggplot(birds, aes(month_num, elaalbN)) +
+  geom_jitter(aes(color = elaalbN > 0), width = 0.15, height = 0, alpha = 0.7, size = 2) +
+  scale_color_manual(values = c("TRUE" = "#2E86AB", "FALSE" = "grey60"),
+                     labels = c("TRUE" = "Recorded", "FALSE" = "Not recorded")) +
+  scale_x_continuous(breaks = 1:12, labels = month.abb) +
+  scale_y_sqrt() +
+  labs(x = NULL, y = "Abundance (square root scale)", color = NULL,
+       title = "Elaenia albiceps in the notro forest, 2003-2015")
+```
+
+This dataset has three characteristics that make it difficult to analyze with a classic model:
+
+1. Abundance is **continuous and positive, but with many zeros** (`r round(100 * mean(birds$elaalbN == 0))`% of the months).
+2. The change along the year is **not linear**.
+3. Time is **cyclic**: December and January are neighbors, although their numbers are 12 and 1.
+
+## The model
+
+We will use a **hurdle gamma** model. It has two parts: the probability of *not* recording the species ($hu$, the "hurdle"), and the abundance *when it is recorded* ($\mu$). Each one has its own **cyclic smooth** (a GAM, lesson 13):
+
+$$
+\begin{aligned}
+P(y_i = 0) &= hu_i \\
+y_i \mid y_i > 0 &\sim \text{Gamma}(\mu_i, \text{shape}) \\
+\log(\mu_i) &= \alpha + s_1(\text{month}_i) + u_{year[i]} \\
+\text{logit}(hu_i) &= \gamma + s_2(\text{month}_i)
+\end{aligned}
+$$
+
+and the expected abundance combines both: $E(y_i) = (1 - hu_i)\,\mu_i$.
+
+```{r fit2}
+fit_elaenia <- brm(
+  bf(elaalbN ~ s(month_num, bs = "cc", k = 8) + (1 | year),
+     hu ~ s(month_num, bs = "cc", k = 8)),
+  family = hurdle_gamma(),
+  prior = c(prior(normal(1, 1), class = "Intercept"),
+            prior(exponential(1), class = "sds"),
+            prior(exponential(1), class = "sd"),
+            prior(normal(0, 1.5), class = "Intercept", dpar = "hu"),
+            prior(exponential(0.5), class = "sds", dpar = "hu")),
+  knots = list(month_num = c(0.5, 12.5)),   # where the year closes
+  data = birds, seed = 22, refresh = 0,
+  control = list(adapt_delta = 0.99),
+  file = "fits/elaenia", file_refit = "on_change"
+)
+check_fit(fit_elaenia)
+```
+
+Three details of the code:
+
+- `bs = "cc"` means *cyclic cubic* spline: the end of the curve is forced to match the beginning.
+- `knots` tells the model that the year goes from 0.5 to 12.5. Otherwise, it would consider that January and December are the *same* point.
+- `adapt_delta = 0.99` makes the sampler take smaller steps. It is slower, but it avoids divergent transitions, which are common in models with smooths.
+
+Let's plot both processes, and the result of combining them:
+
+```{r elaenia-curves, fig.width=10, fig.height=4}
+nd <- data.frame(month_num = seq(1, 12, 0.1))
+summ <- function(x, what) {
+  data.frame(nd, what = what, median = apply(x, 2, median),
+             lower = apply(x, 2, quantile, 0.025),
+             upper = apply(x, 2, quantile, 0.975))
+}
+p_present <- 1 - posterior_epred(fit_elaenia, newdata = nd, re_formula = NA, dpar = "hu")
+expected <- posterior_epred(fit_elaenia, newdata = nd, re_formula = NA)
+
+curves <- bind_rows(summ(p_present, "Probability of recording it"),
+                    summ(expected, "Expected abundance"))
+curves$what <- factor(curves$what, levels = unique(curves$what))
+
+ggplot(curves, aes(month_num, median)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), fill = "#2E86AB", alpha = 0.25) +
+  geom_line(color = "#2E86AB", linewidth = 1.1) +
+  facet_wrap(~what, scales = "free_y") +
+  scale_x_continuous(breaks = seq(1, 12, 2), labels = month.abb[seq(1, 12, 2)]) +
+  labs(x = NULL, y = NULL, title = "Two processes in one model",
+       subtitle = "Posterior median and 95% credible interval, for an average year")
+```
+
+```{r elaenia-arrival}
+# First day-equivalent of the second half of the year in which
+# the probability of recording the species is above 50%
+second_half <- which(nd$month_num >= 7)
+arrival <- apply(p_present[, second_half], 1, function(p) {
+  nd$month_num[second_half][which(p > 0.5)[1]]
+})
+round(quantile(arrival, c(0.5, 0.025, 0.975), na.rm = TRUE), 1)
+```
+
+The model describes the biology of the species very well: it is practically absent in winter, and the probability of recording it reaches 50% around month `r round(median(arrival, na.rm = TRUE), 1)` (95% CI: `r round(quantile(arrival, 0.025, na.rm = TRUE), 1)` to `r round(quantile(arrival, 0.975, na.rm = TRUE), 1)`, where 10 represents the October census). Calculating an arrival date *with its uncertainty* would be very difficult with a classic model. With posterior draws, we calculate it once for each draw.
+
+Does the model generate data that are similar to the real ones? For models with many zeros, the first thing to check is the proportion of zeros:
+
+```{r elaenia-ppc, fig.height=3.8}
+pp_check(fit_elaenia, type = "stat", stat = function(y) mean(y == 0), ndraws = 1000) +
+  labs(x = "Proportion of zeros", title = "Posterior predictive check",
+       subtitle = "Dark line: observed | Bars: data simulated by the model") +
+  theme(legend.position = "none")
+```
+
+> **Temporal autocorrelation:** Consecutive months may still be similar after considering the season and the year. We should check the residuals (lesson 19) before publishing these results.
+
+# Model 3: ordered classes
+
+## Why not use the numbers?
+
+Damage scales are very common in ecology: 0 = no damage, 1 = low, 2 = medium, 3 = high, 4 = very high. It is tempting to calculate a mean and run an ANOVA. However, this assumes that the distance between "no damage" and "low" is the same as the distance between "high" and "very high", and nothing guarantees that. The numbers are only **labels with an order**.
+
+Let's simulate an experiment with 30 plants, half of them warmed with open-top chambers, and 8 leaves per plant:
+
+```{r damage-data, fig.height=4}
+set.seed(2025)
+damage <- expand.grid(leaf = 1:8, plant = factor(1:30))
+damage$treatment <- ifelse(as.numeric(damage$plant) <= 15, "Control", "Warming")
+latent <- 1.1 * (damage$treatment == "Warming") +
+  rnorm(30, 0, 0.7)[damage$plant] + rlogis(nrow(damage))
+damage$class <- cut(latent, c(-Inf, -0.5, 0.9, 2, 3.2, Inf),
+                    labels = c("None", "Low", "Medium", "High", "Very high"),
+                    ordered_result = TRUE)
+
+damage_colors <- c("#EAF3F7", "#A9CFE0", "#5FA6C4", "#2E86AB", "#174A5F")
+
+ggplot(damage, aes(treatment, fill = class)) +
+  geom_bar(position = position_fill(reverse = TRUE), color = "grey40", width = 0.6) +
+  scale_fill_manual(values = damage_colors) +
+  scale_y_continuous(labels = scales::percent) +
+  coord_flip() +
+  labs(x = NULL, y = "Leaves", fill = "Damage",
+       title = "Observed damage classes", subtitle = "Simulated data")
+```
+
+## The model
+
+The **cumulative logit** model imagines that there is a continuous damage scale that we cannot observe ($\tilde{y}$), and that we only see in which class each leaf falls. The classes are separated by **thresholds** ($\tau$), which are estimated by the model, so the distances between classes can be different:
+
+$$
+\begin{aligned}
+P(y_i \leq k) &= \text{logit}^{-1}(\tau_k - \eta_i) \\
+\eta_i &= \beta \, \text{warming}_i + u_{plant[i]}
+\end{aligned}
+$$
+
+```{r latent, fig.height=4}
+x <- seq(-6, 8, 0.02)
+tau <- c(-0.5, 0.9, 2, 3.2)
+lat <- bind_rows(data.frame(x, d = dlogis(x), treatment = "Control"),
+                 data.frame(x, d = dlogis(x - 1.1), treatment = "Warming"))
+lat$class <- cut(lat$x, c(-Inf, tau, Inf),
+                 labels = c("None", "Low", "Medium", "High", "Very high"))
+
+ggplot(lat, aes(x, d)) +
+  geom_area(aes(fill = class, group = class), color = NA) +
+  geom_line() +
+  geom_vline(xintercept = tau, linetype = 2, color = "grey30") +
+  facet_wrap(~treatment, ncol = 1) +
+  scale_fill_manual(values = damage_colors) +
+  labs(x = "Damage on the latent scale (not observed)", y = NULL, fill = "Class",
+       title = "Same thresholds, displaced distribution",
+       subtitle = "Dashed lines: thresholds (tau)") +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+Warming does not change the thresholds. It moves the entire distribution to the right, so there are more leaves in the high damage classes.
+
+```{r fit3}
+fit_damage <- brm(
+  class ~ treatment + (1 | plant),
+  family = cumulative("logit"),
+  prior = c(prior(normal(0, 1), class = "b"),
+            prior(normal(0, 2), class = "Intercept"),   # thresholds
+            prior(exponential(1), class = "sd")),
+  data = damage, seed = 22, refresh = 0,
+  file = "fits/damage", file_refit = "on_change"
+)
+check_fit(fit_damage)
+round(fixef(fit_damage), 2)
+```
+
+The four intercepts are the thresholds, and `treatmentWarming` is $\beta$. Its exponential is an **odds ratio**, but it is much easier to show the probability of each class:
+
+```{r damage-probabilities, fig.height=4.2}
+nd <- data.frame(treatment = c("Control", "Warming"))
+pr <- posterior_epred(fit_damage, newdata = nd, re_formula = NA)  # draws x treatment x class
+
+pr_sum <- expand.grid(treatment = nd$treatment, class = levels(damage$class))
+pr_sum$median <- as.vector(apply(pr, c(2, 3), median))
+pr_sum$lower <- as.vector(apply(pr, c(2, 3), quantile, 0.025))
+pr_sum$upper <- as.vector(apply(pr, c(2, 3), quantile, 0.975))
+
+ggplot(pr_sum, aes(class, median, color = treatment)) +
+  geom_pointrange(aes(ymin = lower, ymax = upper),
+                  position = position_dodge(width = 0.4), linewidth = 0.9, size = 0.6) +
+  scale_color_manual(values = c("#2E86AB", "firebrick")) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, NA)) +
+  labs(x = "Damage class", y = "Probability", color = NULL,
+       title = "Effect of warming on each damage class",
+       subtitle = "Posterior median and 95% credible interval, for an average plant")
+```
+
+```{r damage-numbers}
+b <- as_draws_df(fit_damage)$b_treatmentWarming
+severe <- pr[, , 4] + pr[, , 5]   # high + very high
+rbind(odds_ratio = quantile(exp(b), c(0.5, 0.025, 0.975)),
+      severe_control = quantile(severe[, 1], c(0.5, 0.025, 0.975)),
+      severe_warming = quantile(severe[, 2], c(0.5, 0.025, 0.975))) |>
+  round(2)
+```
+
+The probability of severe damage (high or very high) goes from `r round(100 * median(severe[, 1]))`% in control plants to `r round(100 * median(severe[, 2]))`% in warmed plants. This sentence is more useful for the reader than "the mean damage increased by 0.8 units", because nobody knows what 0.8 units of damage are.
+
+Also notice the random effect of the plant: treatments were applied to plants, not to leaves, so ignoring it would be pseudoreplication (`sampling_design.Rmd`).
+
+# Model 4: several responses at once
+
+## The mistletoe network, again
+
+In lesson 23 we fitted a piecewise SEM to the mistletoe *Tristerix corymbosus*, its pollinator, and its seed disperser. There we said that indirect effects should not be calculated by multiplying coefficients from models with different link functions, and that a Bayesian SEM was a better option. It is time to keep that promise.
+
+We will focus on the part of the network that leads to recruitment:
+
+```{r network-diagram, fig.height=3, fig.width=8}
+grViz("
+digraph recruitment {
+  graph [rankdir = LR]
+  node [shape = box, style = filled, fillcolor = '#FFF5E6', fontname = Helvetica]
+  flowers [label = 'Flowers']
+  novel [label = 'Novel habitat']
+  crop [label = 'Crop size']
+  dg [label = 'Dromiciops\nvisits']
+  seed [label = 'Seedlings', fillcolor = '#D6E9F8']
+  flowers -> crop
+  {crop novel} -> dg
+  {crop dg novel} -> seed
+}
+")
+```
+
+$$
+\begin{aligned}
+\text{crop}_i &\sim \text{NB}(\mu^{C}_i, \theta_C) & \log(\mu^{C}_i) &= \alpha_C + \beta_1 \log(\text{flowers}_i) \\
+\text{visits}_i &\sim \text{NB}(\mu^{V}_i, \theta_V) & \log(\mu^{V}_i) &= \alpha_V + \beta_2\, \text{novel}_i + \beta_3\, \text{crop}_i \\
+\text{seedlings}_i &\sim \text{NB}(\mu^{S}_i, \theta_S) & \log(\mu^{S}_i) &= \alpha_S + \beta_4\, \text{visits}_i + \beta_5\, \text{novel}_i + \beta_6\, \text{crop}_i
+\end{aligned}
+$$
+
+We made two small changes with respect to lesson 23: we use the logarithm of the number of flowers, as the number of fruits is roughly proportional to it, and we express crop size in tens of fruits when it is a predictor, so that its coefficient is not tiny and the priors make sense.
+
+```{r fit4}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mistletoe$novel <- ifelse(mistletoe$s250clasif == "Novel", 1, 0)
+mistletoe$log_flowers <- log(mistletoe$flowers)
+mistletoe$crop10 <- mistletoe$crop_size / 10
+
+# One formula per response, each with its own family
+f_crop <- bf(crop_size ~ log_flowers, family = negbinomial())
+f_dg   <- bf(dg_visits ~ novel + crop10, family = negbinomial())
+f_seed <- bf(seedling ~ dg_visits + novel + crop10, family = negbinomial())
+
+fit_net <- brm(
+  f_crop + f_dg + f_seed + set_rescor(FALSE),
+  prior = c(prior(normal(0, 1), class = "b", resp = "cropsize"),
+            prior(normal(0, 1), class = "b", resp = "dgvisits"),
+            prior(normal(0, 1), class = "b", resp = "seedling"),
+            prior(normal(0, 2), class = "b", coef = "novel", resp = "seedling"),
+            prior(normal(3.5, 1), class = "Intercept", resp = "cropsize"),
+            prior(normal(0, 1.5), class = "Intercept", resp = "dgvisits"),
+            prior(normal(0, 1.5), class = "Intercept", resp = "seedling")),
+  data = mistletoe, seed = 22, refresh = 0,
+  file = "fits/network", file_refit = "on_change"
+)
+check_fit(fit_net)
+round(fixef(fit_net), 2)
+```
+
+The prefix of each coefficient is the name of the response (`brms` removes the underscores). We used a wider prior for the effect of the novel habitat on seedlings, because establishment conditions may be radically different in a plantation, and a `normal(0, 1)` prior would consider a change of more than 7 times as very unlikely.
+
+> **Do not use the data twice.** We already analyzed these data in lesson 23, so it would be tempting to use those results to choose the priors. That would be cheating: the model would count the same evidence twice. Priors must come from *other* sources, such as biological knowledge, previous studies, or independent data.
+
+## Direct and indirect effects
+
+How does the number of flowers affect seedlings? There is no direct arrow, but there are indirect paths through crop size. With posterior draws, we can follow the paths on the **response scale**. For each draw, we (1) predict the expected crop size of a plant with few and with many flowers, (2) use each crop size to predict the expected number of *Dromiciops* visits, and (3) use both to calculate the change in seedlings:
+
+```{r indirect}
+dr <- as_draws_df(fit_net)
+q <- quantile(mistletoe$flowers, c(0.25, 0.75))   # few vs. many flowers
+q
+
+# Expected values along the path, in native forest
+crop_f <- function(fl) exp(dr$b_cropsize_Intercept + dr$b_cropsize_log_flowers * log(fl))
+dg_f <- function(novel, crop) {
+  exp(dr$b_dgvisits_Intercept + dr$b_dgvisits_novel * novel + dr$b_dgvisits_crop10 * crop / 10)
+}
+
+crop_low <- crop_f(q[1]);  crop_high <- crop_f(q[2])
+dg_low <- dg_f(0, crop_low);  dg_high <- dg_f(0, crop_high)
+
+# A. Many vs. few flowers, through crop size only
+flowers_crop <- exp(dr$b_seedling_crop10 * (crop_high - crop_low) / 10)
+# B. Many vs. few flowers, through crop size and then Dromiciops visits
+flowers_dg <- exp(dr$b_seedling_dg_visits * (dg_high - dg_low))
+
+# C. Novel vs. native habitat, through Dromiciops visits (average crop size)
+mean_crop <- mean(mistletoe$crop_size)
+novel_dg <- exp(dr$b_seedling_dg_visits * (dg_f(1, mean_crop) - dg_f(0, mean_crop)))
+# D. Novel vs. native habitat, direct effect
+novel_direct <- exp(dr$b_seedling_novel)
+
+paths <- list("Flowers -> crop -> seedlings" = flowers_crop,
+              "Flowers -> crop -> Dromiciops -> seedlings" = flowers_dg,
+              "Novel habitat -> Dromiciops -> seedlings" = novel_dg,
+              "Novel habitat -> seedlings (direct)" = novel_direct)
+
+path_table <- bind_rows(lapply(names(paths), function(p) {
+  x <- paths[[p]]
+  data.frame(path = p, ratio = median(x), lower = quantile(x, 0.025),
+             upper = quantile(x, 0.975),
+             prob_direction = max(mean(x > 1), mean(x < 1)), row.names = NULL)
+}))
+knitr::kable(path_table, digits = c(0, 2, 3, 2, 3),
+             caption = "Times that the expected number of seedlings is multiplied")
+```
+
+```{r indirect-plot, fig.height=3.8, fig.width=9}
+path_table$path <- factor(path_table$path, levels = rev(path_table$path))
+
+ggplot(path_table, aes(ratio, path)) +
+  geom_vline(xintercept = 1, linetype = 2) +
+  geom_pointrange(aes(xmin = lower, xmax = upper), color = "#2E86AB",
+                  linewidth = 1, size = 0.7) +
+  scale_x_log10(breaks = c(0.01, 0.1, 1, 10), labels = c("0.01", "0.1", "1", "10")) +
+  labs(x = "Change in seedlings (ratio, log scale)", y = NULL,
+       title = "How do the effects travel through the network?",
+       subtitle = "Posterior median and 95% credible interval | Dashed line: no effect")
+```
+
+- **Novel habitat, direct effect:** the expected number of seedlings is multiplied by `r round(median(novel_direct), 2)` (95% CI: `r round(quantile(novel_direct, 0.025), 2)` to `r round(quantile(novel_direct, 0.975), 2)`), that is, a strong reduction. This is the clearest result of the model.
+- **Novel habitat, through *Dromiciops*:** the ratio is close to 1, so there is no indication that the lack of seedlings is due to fewer visits of the disperser. Seeds arrive, but they do not become seedlings, which is the same conclusion of lesson 23.
+- **Flowers, through crop size:** more flowers probably mean more seedlings (probability of `r round(mean(flowers_crop > 1), 2)`), but the interval is very wide. We know the direction better than the size of the effect.
+- **Flowers, through crop size and *Dromiciops*:** there is no clear effect along this path.
+
+The estimated effects are less extreme than those of lesson 23 (there, seedlings in the novel habitat were multiplied by 0.02), and the intervals are wide. There is a good reason: only `r sum(mistletoe$seedling > 0)` of the `r nrow(mistletoe)` plants had any seedlings. With so little information, weakly informative priors pull the extreme estimates towards more plausible values, and the model is honest about what we do not know.
+
+## Three warnings
+
+- **It is a simplification.** We followed the *expected* value of each mediator. As the models are not linear, the average of the effects is not exactly the effect of the average. A complete mediation analysis simulates the whole distribution of the mediators.
+- **The model is still an SEM.** Bayesian or not, arrows come from our knowledge of the system, and unmeasured confounders can distort the paths.
+- **We still need to test the missing paths.** Fisher's C (lesson 23) has no direct equivalent here. We can add a missing path to the model and check whether its coefficient is clearly different from zero, or compare the two models using LOO (lesson 22).
+
+# When something goes wrong
+
+| Message or symptom | What it means | What to do |
+|--------------------|---------------|------------|
+| R-hat > 1.01 | Chains did not agree | Run more iterations, and check the priors and the model structure |
+| Low ESS | Few independent draws | More iterations (`iter = 4000`) |
+| Divergent transitions | The sampler could not explore part of the posterior, so results may be biased | `adapt_delta = 0.99`, tighter priors, simpler random effects. **Never ignore them** |
+| Maximum treedepth exceeded | Sampling is inefficient, but not necessarily wrong | `control = list(max_treedepth = 15)`, standardize the predictors |
+| Huge estimates with huge intervals | Flat priors, or a group with only zeros (separation) | Weakly informative priors |
+| Posterior identical to the prior | Data have no information about that parameter | Simplify the model, or accept it and report it |
+| High Pareto k in `loo()` | Some observations are too influential | Look at those observations, use `moment_match = TRUE` or `reloo = TRUE` |
+| It takes hours | Large data or many random effects | See below |
+
+To make things faster:
+
+- **Standardize** the continuous predictors. It is free, and it is the most effective option.
+- Save the models with `file = `, as we did here.
+- Use `update(fit, newdata = ...)` to avoid compiling again.
+- Install `cmdstanr` and use `backend = "cmdstanr"`. With this backend you can also add `threads = threading(2)` to use more than one core per chain in large datasets.
+
+# Which model do I need?
+
+| If you are thinking... | Try... |
+|------------------------|--------|
+| "The variance is different between groups" | `bf(y ~ x, sigma ~ x)` |
+| "There are too many zeros" | Hurdle or zero-inflated families, with predictors for the zeros |
+| "The relationship is not linear" | `s(x)` |
+| "It changes with the season" | `s(month, bs = "cc")` |
+| "My sites are close to each other" | `gp(x, y)`, or `car()` for neighboring areas |
+| "My species share evolutionary history" | `(1 | gr(species, cov = A))` |
+| "My response is a damage scale" | `cumulative("logit")` |
+| "X affects Y through Z" | Several formulas in the same model |
+| "I have missing values in a predictor" | `mi()` |
+| "I have only a few replicates" | Informative priors, if you can justify them, and a better design next time |
+
+> **Flexibility is not a reason to build a complicated model.** Start with the simplest model that answers your question, check it, and add one element at a time. If you cannot explain why a term is in the model, it should not be there.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: Variances
+
+Use the plant height data of lesson 03 (`../../data/03_waterpl.csv`) to fit a Gaussian model in which both the mean and `sigma` depend on the treatment. Is there evidence that the variability is different between treatments? Compare your conclusion with the Bartlett test of lesson 03.
+
+## Exercise 2: Another bird
+
+Repeat Model 2 with *Elaenia albiceps* in the canelo forest (`elaalbC`). Is the arrival date similar in both forests?
+
+## Exercise 3: The price of using numbers
+
+Convert the damage classes to numbers (0 to 4) and fit a Gaussian model. Use `pp_check()` to compare the data simulated by the Gaussian model with those simulated by the cumulative model. What problems do you see?
+
+## Exercise 4: Sensitivity to the priors
+
+Fit Model 4 again using `normal(0, 0.5)` for all the slopes, and then using `normal(0, 5)`. Which paths change, and which ones do not? What does this tell you about the information contained in the data?
+
+---
+
+# Recommended Readings
+
+- **Bürkner, P.-C.** (2017). brms: An R package for Bayesian multilevel models using Stan. *Journal of Statistical Software*, 80(1), 1-28.
+- **Bürkner, P.-C.** (2018). Advanced Bayesian multilevel modeling with the R package brms. *The R Journal*, 10(1), 395-411.
+- **Bürkner, P.-C. & Vuorre, M.** (2019). Ordinal regression models in psychology: a tutorial. *Advances in Methods and Practices in Psychological Science*, 2(1), 77-101.
+- **McElreath, R.** (2020). *Statistical Rethinking*. 2nd ed. CRC Press. Solomon Kurz translated the whole book to `brms` [here](https://bookdown.org/content/4857/).
+- **Gelman, A. et al.** (2020). Bayesian workflow. [arXiv:2011.01808](https://arxiv.org/abs/2011.01808).
+- The vignettes of the package: https://paulbuerkner.com/brms/
+
+---
+
+```{r session-info}
+sessionInfo()
+```
