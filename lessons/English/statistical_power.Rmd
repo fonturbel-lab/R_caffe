@@ -1,0 +1,467 @@
+---
+title: "Statistical Power and Sample Size"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(MASS)       # negative binomial GLMs
+
+# MASS also has a select() function, so we keep the one from dplyr
+select <- dplyr::select
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# How many replicates do I need?
+
+This is probably the question that statisticians hear most often. The usual answer ("at least 30") is wrong, because the right number depends on what we want to detect and on how variable our system is.
+
+This is the last of three connected theory lessons:
+
+1. **Sampling and experimental design** (`sampling_design.Rmd`): how to obtain data that can answer our question.
+2. **Hypothesis testing and inference** (`hypothesis_testing.Rmd`): what we can conclude from those data.
+3. **Statistical power and sample size** (this one): how much data we need.
+
+**Statistical power** is the probability of detecting an effect that really exists:
+
+$$\text{Power} = P(\text{reject } H_0 \mid H_1 \text{ is true}) = 1 - \beta$$
+
+A study with 30% power will miss a real effect in 7 out of 10 attempts. We would be investing money, time, and in some cases animals, in a study that will probably not be able to answer its question.
+
+# The four ingredients
+
+Power analysis connects four quantities. If we know three of them, we can calculate the fourth one:
+
+| Ingredient | Symbol | If it increases, power... | Can we control it? |
+|------------|--------|---------------------------|--------------------|
+| **Effect size** | $\delta$ (or $d = \delta / \sigma$) | Increases | Partially (e.g., with more contrasting treatments) |
+| **Variability** | $\sigma$ | Decreases | Partially (blocks, covariates, better measurements) |
+| **Sample size** | $n$ | Increases | Yes |
+| **Significance level** | $\alpha$ | Increases | Yes, but with more false positives |
+
+For comparing two means with $n$ replicates per group, there is a very useful approximation:
+
+$$n \approx \frac{2\,(z_{1-\alpha/2} + z_{1-\beta})^2}{d^2}$$
+
+With $\alpha = 0.05$ and 80% power, it becomes $n \approx 16 / d^2$, which you can calculate on a napkin. As $d$ is squared, **detecting an effect half as large requires four times as many replicates**.
+
+In R, we can calculate it exactly with `power.t.test()`, which is included in the base installation. We leave empty the ingredient that we want to know:
+
+```{r power-t-test}
+# How many replicates per group for d = 0.5 and 80% power?
+pw <- power.t.test(delta = 0.5, sd = 1, sig.level = 0.05, power = 0.8)
+pw
+
+# What is the power with 15 replicates per group?
+power.t.test(n = 15, delta = 0.5, sd = 1, sig.level = 0.05)$power
+```
+
+```{r power-curves}
+pcurves <- expand.grid(n = 3:120, d = c(0.2, 0.5, 0.8, 1.2))
+pcurves$power <- mapply(function(n, d) power.t.test(n = n, delta = d)$power,
+                        pcurves$n, pcurves$d)
+
+ggplot(pcurves, aes(n, power, color = factor(d))) +
+  geom_line(linewidth = 1.1) +
+  geom_hline(yintercept = 0.8, linetype = 2) +
+  scale_color_manual(values = c("firebrick", "#F2A541", "#A23B72", "#2E86AB")) +
+  scale_y_continuous(limits = c(0, 1), labels = scales::percent) +
+  labs(x = "Replicates per group", y = "Power", color = "Effect\nsize (d)",
+       title = "Power curves for comparing two means",
+       subtitle = "alpha = 0.05, two-tailed | Dashed line: 80% power")
+```
+
+The 80% target is another convention. It assumes that a false negative is four times less serious than a false positive (20% vs. 5%). If missing the effect has serious consequences (e.g., the decline of an endangered species), we should aim for a higher power.
+
+# Which effect size should I use?
+
+This is the most difficult part, and it is a **biological** question, not a statistical one. From best to worst:
+
+1. **The smallest effect of interest.** What is the smallest difference that would matter? For example, a 10% decrease in seed production may be irrelevant for a long-lived tree, but a 50% decrease may not be. If we can detect the smallest effect of interest, we can also detect the larger ones.
+2. **Previous studies or meta-analyses.** They are useful, but published effects tend to be overestimated (we will see why below), so it is better to be conservative.
+3. **A pilot study.** It is excellent for estimating *variability* and for testing the methods. However, it is not reliable for estimating the *effect size*, because it has very few replicates.
+4. **Cohen's "small, medium, and large"** ($d$ = 0.2, 0.5, 0.8). These values were proposed as a last resort for the behavioral sciences. They say nothing about your system.
+
+Let's see the problem with pilot studies. The true effect is $d = 0.5$, and we run 5,000 pilot studies with 8 replicates per group:
+
+```{r pilot}
+set.seed(2025)
+pilot_d <- replicate(5000, {
+  a <- rnorm(8); b <- rnorm(8, 0.5)
+  (mean(b) - mean(a)) / sqrt((var(a) + var(b)) / 2)
+})
+round(quantile(pilot_d, c(0.05, 0.25, 0.5, 0.75, 0.95)), 2)
+```
+
+90% of the pilot studies estimated an effect between `r round(quantile(pilot_d, 0.05), 2)` and `r round(quantile(pilot_d, 0.95), 2)`. According to our formula, with an estimate of 1.0 we would use 16 replicates per group, when we actually need 64.
+
+# Power by simulation
+
+## The recipe
+
+Formulas exist only for simple designs. Real ecological data have zeros, blocks, sites within landscapes, and overdispersion. Fortunately, there is a method that works for **any** design, and it only requires what we already know:
+
+1. **Simulate** a dataset with the structure of our design and the effect that we want to detect.
+2. **Analyze** it with the same model that we will use with the real data.
+3. **Record** whether the effect was detected ($P < 0.05$).
+4. **Repeat** many times. Power is the proportion of times that we detected it.
+
+Let's start with a t-test, for which we already know the answer:
+
+```{r sim-ttest}
+power_sim <- function(n, d, n_sim = 2000) {
+  p <- replicate(n_sim, t.test(rnorm(n), rnorm(n, d), var.equal = TRUE)$p.value)
+  mean(p < 0.05)
+}
+
+set.seed(2025)
+c(simulated = power_sim(n = 30, d = 0.6),
+  formula = power.t.test(n = 30, delta = 0.6)$power)
+```
+
+They are practically the same, so the recipe works. The simulated value has its own error, $SE = \sqrt{p(1-p)/n_{sim}}$. With 2,000 simulations it is about 1 percentage point, which is enough.
+
+> **An additional advantage:** To simulate our data, we are forced to write down the design, the model, and our expectations *before* going to the field. Many design problems are discovered at this step. If you cannot simulate your study, you probably do not understand it well enough yet.
+
+## An example with counts
+
+In the previous lesson we compared the visits of *Dromiciops gliroides* to mistletoe plants between native forests and novel habitats. We did not find evidence of differences, but the confidence interval was very wide. Did we have enough plants?
+
+First, we obtain the parameters of our system from the real data:
+
+```{r nb-parameters}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mod_dg <- glm.nb(dg_visits ~ s250clasif, data = mistletoe)
+
+mu_native <- exp(coef(mod_dg)[["(Intercept)"]])  # mean visits in native forest
+theta <- mod_dg$theta                            # dispersion parameter
+n_real <- table(mistletoe$s250clasif)
+
+c(mu = mu_native, theta = theta)
+n_real
+```
+
+We have a mean of `r round(mu_native, 2)` visits per plant and a $\theta$ of `r round(theta, 2)`. The variance of a negative binomial is $\mu + \mu^2/\theta$, so a $\theta$ below 1 means strong overdispersion (see the probability lesson).
+
+Now we decide what we want to detect. Let's say that the smallest effect of interest is that visits **drop to one half** in novel habitats (a rate ratio of 0.5):
+
+```{r nb-power-function}
+power_nb <- function(n, ratio, mu = mu_native, size = theta, n_sim = 500) {
+  habitat <- rep(c("Native", "Novel"), each = n)
+  mu_i <- ifelse(habitat == "Native", mu, mu * ratio)
+
+  p <- replicate(n_sim, {
+    # 1. Simulate
+    visits <- rnbinom(2 * n, mu = mu_i, size = size)
+    # 2. Analyze: likelihood ratio test for habitat
+    tryCatch({
+      m1 <- suppressWarnings(glm.nb(visits ~ habitat))
+      m0 <- suppressWarnings(glm.nb(visits ~ 1))
+      pchisq(as.numeric(2 * (logLik(m1) - logLik(m0))), df = 1, lower.tail = FALSE)
+    }, error = function(e) NA)
+  })
+  # 3 and 4. A model that fails does not detect anything
+  mean(!is.na(p) & p < 0.05)
+}
+```
+
+```{r nb-power-run}
+set.seed(2025)
+nb_power <- expand.grid(n = c(20, 35, 60, 100, 150, 200), ratio = c(0.5, 0.25))
+nb_power$power <- mapply(power_nb, nb_power$n, nb_power$ratio)
+
+ggplot(nb_power, aes(n, power, color = factor(ratio))) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  geom_hline(yintercept = 0.8, linetype = 2) +
+  geom_vline(xintercept = 35, linetype = 3) +
+  scale_color_manual(values = c("#2E86AB", "#A23B72"),
+                     labels = c("Drops to 1/4", "Drops to 1/2")) +
+  scale_y_continuous(limits = c(0, 1), labels = scales::percent) +
+  labs(x = "Plants per habitat", y = "Power", color = "Visits",
+       title = "How many plants do we need to detect a change in visits?",
+       subtitle = "Dotted line: approximate size of the real study (35 plants per habitat)")
+```
+
+```{r nb-values, include=FALSE}
+p35 <- nb_power$power[nb_power$n == 35 & nb_power$ratio == 0.5]
+p35q <- nb_power$power[nb_power$n == 35 & nb_power$ratio == 0.25]
+half <- subset(nb_power, ratio == 0.5)
+n80 <- approx(half$power, half$n, xout = 0.8, ties = mean)$y
+```
+
+With about 35 plants per habitat, the power to detect a reduction to one half was only `r round(100 * p35)`%. Only a much stronger change, a reduction to one quarter, could be detected with a reasonable power (`r round(100 * p35q)`%). To detect a reduction to one half with 80% power, we would need around `r round(n80, -1)` plants per habitat.
+
+This does not mean that the original study was badly designed, as it was not planned to answer this particular question. It means that these data cannot be used to say that "habitat does not matter".
+
+Note that here we are treating plants as independent replicates. If plants are grouped in sites, we need the next example.
+
+## An example with sites and plants
+
+From the design lesson, we know that the number of sites is more important than the number of plants per site. Let's quantify it. We will simulate fruit set (in standard deviations) in two habitats, with an effect of 0.8 and an intraclass correlation of 0.2:
+
+```{r hier-power}
+power_sites <- function(n_sites, n_plants, effect = 0.8, icc = 0.2, n_sim = 1000) {
+  # Total variance = 1, divided between sites and plants
+  sd_site <- sqrt(icc)
+  sd_plant <- sqrt(1 - icc)
+  p <- replicate(n_sim, {
+    # Mean of each site = habitat + site effect + mean of the plant errors
+    native <- rnorm(n_sites, 0, sd_site) + rnorm(n_sites, 0, sd_plant / sqrt(n_plants))
+    novel  <- rnorm(n_sites, effect, sd_site) + rnorm(n_sites, 0, sd_plant / sqrt(n_plants))
+    t.test(native, novel, var.equal = TRUE)$p.value
+  })
+  mean(p < 0.05)
+}
+
+set.seed(2025)
+grid <- expand.grid(n_sites = c(3, 4, 6, 8, 10, 12), n_plants = c(5, 10, 20, 40))
+grid$power <- mapply(power_sites, grid$n_sites, grid$n_plants)
+
+ggplot(grid, aes(factor(n_sites), factor(n_plants), fill = power)) +
+  geom_tile(color = "white", linewidth = 1) +
+  geom_text(aes(label = scales::percent(power, accuracy = 1),
+                color = power > 0.55), show.legend = FALSE) +
+  scale_color_manual(values = c("grey15", "white")) +
+  scale_fill_gradient(low = "#EAF3F7", high = "#1B5E7B",
+                      labels = scales::percent, limits = c(0, 1)) +
+  labs(x = "Sites per habitat", y = "Plants per site", fill = "Power",
+       title = "Sites matter more than plants",
+       subtitle = "Effect = 0.8 SD, intraclass correlation = 0.2") +
+  theme(panel.grid = element_blank())
+```
+
+```{r hier-values, include=FALSE}
+g <- function(s, p) round(100 * grid$power[grid$n_sites == s & grid$n_plants == p])
+```
+
+Compare two options. With 3 sites and 40 plants per site (120 plants per habitat), power is `r g(3, 40)`%. With 12 sites and only 5 plants per site (60 plants per habitat), it is `r g(12, 5)`%. We measured half of the plants, and we have much more power.
+
+We used one mean per site because, in a balanced design, it is equivalent to a mixed model with site as a random effect, and it is much faster. For unbalanced designs, random slopes, or non-normal responses, use the same recipe with `lmer()` or `glmer()` (lesson 14). The `simr` package does this automatically from a fitted model.
+
+# What happens with low power?
+
+## We miss real effects
+
+This is the obvious consequence. However, there is a second one that is less known.
+
+## We exaggerate the effects that we find
+
+Let's imagine a real effect of $d = 0.4$, studied by many teams with 15 replicates per group. Only some of them will find a significant result:
+
+```{r winners-curse}
+set.seed(2025)
+true_d <- 0.4
+curse <- bind_rows(lapply(1:10000, function(i) {
+  a <- rnorm(15); b <- rnorm(15, true_d)
+  data.frame(estimate = mean(b) - mean(a),
+             p = t.test(a, b, var.equal = TRUE)$p.value)
+}))
+curse$significant <- ifelse(curse$p < 0.05, "Significant", "Not significant")
+sig <- subset(curse, p < 0.05)
+
+ggplot(curse, aes(estimate, fill = significant)) +
+  geom_histogram(bins = 70, alpha = 0.8) +
+  geom_vline(xintercept = true_d, linetype = 2, linewidth = 1) +
+  geom_vline(xintercept = mean(sig$estimate), color = "firebrick", linewidth = 1) +
+  scale_fill_manual(values = c("grey75", "#A23B72")) +
+  labs(x = "Estimated effect", y = "Number of studies", fill = NULL,
+       title = "The winner's curse",
+       subtitle = "Dashed line: true effect | Red line: mean of the significant studies") +
+  theme(legend.position = "bottom")
+```
+
+- Power is only `r round(100 * mean(curse$p < 0.05))`%.
+- The significant studies estimate, on average, an effect of `r round(mean(sig$estimate), 2)`, which is **`r round(mean(sig$estimate) / true_d, 1)` times the true value** (known as *type M error*, from *magnitude*).
+- `r round(100 * mean(sig$estimate < 0), 1)`% of the significant studies found an effect in the **wrong direction** (*type S error*, from *sign*).
+
+With small samples, only exaggerated estimates can cross the significance threshold. If journals publish mostly significant results, the literature will be full of overestimated effects. This is one of the reasons for assessing publication bias in meta-analysis (lesson 21), and for not trusting the effect size of a single small study when we plan our own.
+
+# Do not calculate power after the study
+
+A reviewer finds a non-significant result and asks for the *"observed power"* of the study. This is calculated by using the estimated effect as if it was the true effect. The problem is that observed power is just **another way of writing the *P*-value**:
+
+```{r observed-power, fig.height=4.5}
+obs_power <- data.frame(p = seq(0.001, 1, 0.001))
+z <- qnorm(1 - obs_power$p / 2)
+crit <- qnorm(0.975)
+obs_power$power <- pnorm(z - crit) + pnorm(-z - crit)
+
+ggplot(obs_power, aes(p, power)) +
+  geom_line(color = "#2E86AB", linewidth = 1.2) +
+  geom_vline(xintercept = 0.05, linetype = 2) +
+  geom_hline(yintercept = 0.5, linetype = 2) +
+  annotate("text", x = 0.07, y = 0.55, hjust = 0,
+           label = "P = 0.05 always gives an observed power of 50%") +
+  labs(x = "P-value", y = "Observed power",
+       title = "Observed power does not add any information",
+       subtitle = "Two-tailed z-test")
+```
+
+If *P* > 0.05, observed power will always be low. It cannot tell us whether there was no effect or the study was too small. What can we do instead?
+
+- Report the **confidence interval**, which shows the effects that are compatible with the data.
+- Calculate the power to detect an effect that is defined **independently of our data** (e.g., the smallest effect of interest), as we did with *Dromiciops* visits.
+- Do a **sensitivity analysis**, as shown below.
+
+# When the sample size is fixed
+
+Often we cannot choose $n$: there are only 6 fragments in the landscape, or the camera traps are already installed. In that case, we ask the question in the other direction: *what is the smallest effect that I can detect?*
+
+```{r sensitivity, fig.height=4.5}
+mde <- data.frame(n = 3:50)
+mde$d <- sapply(mde$n, function(n) power.t.test(n = n, power = 0.8)$delta)
+
+ggplot(mde, aes(n, d)) +
+  geom_line(color = "#2E86AB", linewidth = 1.2) +
+  geom_point(data = subset(mde, n == 6), color = "firebrick", size = 3) +
+  geom_text(data = subset(mde, n == 6), aes(label = paste0("n = 6: d = ", round(d, 1))),
+            hjust = -0.1, vjust = -0.5, color = "firebrick") +
+  ylim(0, NA) +
+  labs(x = "Replicates per group", y = "Minimum detectable effect (d)",
+       title = "What can I detect with the replicates that I have?",
+       subtitle = "80% power, alpha = 0.05")
+```
+
+With 6 replicates per group we can only detect differences of `r round(mde$d[mde$n == 6], 1)` standard deviations, which is huge. If this effect is not realistic, we have several options:
+
+- **Reduce the noise**: blocks, paired designs, covariates (lessons 04 and 06), or more careful measurements.
+- **Increase the contrast** among treatments.
+- **Use a more informative response**: a count has more information than presence/absence.
+- **Use a more appropriate model** for the type of data (lessons 11 and 12).
+- **Change the question**, or present the study as descriptive or exploratory.
+- **Do it anyway, and share the data**: several small studies can be combined later in a meta-analysis.
+
+## Blocks and pairs: more power for free
+
+The easiest way to gain power is usually to reduce variability. If we measure two treatments in the same plant (e.g., one branch with each treatment) and the correlation between branches is $r$, the variance of the difference is reduced:
+
+$$\sigma^2_{diff} = 2\sigma^2(1 - r)$$
+
+```{r paired}
+r <- 0.6
+n_independent <- power.t.test(delta = 0.5, sd = 1, power = 0.8)$n
+n_paired <- power.t.test(delta = 0.5, sd = sqrt(2 * (1 - r)), power = 0.8,
+                         type = "paired")$n
+
+c(plants_independent = 2 * ceiling(n_independent), plants_paired = ceiling(n_paired))
+```
+
+We need `r 2 * ceiling(n_independent)` plants with independent groups, and only `r ceiling(n_paired)` with a paired design. The condition is that one treatment must not affect the other branch.
+
+# Planning for precision
+
+If our goal is to **estimate** a value rather than to test a hypothesis, we can choose the sample size that gives us the precision that we want. For a mean with a confidence interval of $\pm E$:
+
+$$n \approx \left(\frac{1.96\,\sigma}{E}\right)^2$$
+
+```{r precision}
+# Body weight of D. gliroides: SD = 5 g (hypothetical), we want +/- 1.5 g
+ceiling((1.96 * 5 / 1.5)^2)
+```
+
+For small samples, this value is slightly optimistic because it uses $z$ instead of $t$, so add a few more replicates. Also, plan for losses: cameras fail, plants die, and cows eat the experiment. If you expect to lose 15% of the replicates, divide by 0.85.
+
+# How to report it
+
+> *"We determined the sample size by simulation (1,000 simulations per scenario). We considered a 50% reduction in the visit rate as the smallest effect of interest. The mean visit rate and the dispersion parameter were obtained from previous data in the same area. With 150 plants per habitat, a negative binomial GLM had 85% power to detect this effect ($\alpha$ = 0.05). The code is available at..."*
+
+(The numbers of this paragraph are just an example.) Always include:
+
+- The effect size and **why** you chose it.
+- The source of the variability estimate.
+- The significance level and the target power.
+- The model used in the power analysis, which must be the same one used with the data.
+- The number of simulations, and the code.
+
+# Key ideas
+
+- Power depends on the effect size, the variability, the sample size, and $\alpha$.
+- The effect size is a biological decision. Use the smallest effect of interest.
+- If you can simulate your design, you can calculate its power.
+- In hierarchical designs, add sites before adding plants.
+- Low power misses real effects, and it exaggerates the ones it finds.
+- Power is calculated before the study. After the study, use confidence intervals.
+- Reducing noise is often cheaper than adding replicates.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: The four ingredients
+
+Use `power.t.test()` to answer:
+
+a) How many replicates per group do we need to detect $d = 0.8$ with 90% power?
+b) What is the power to detect the same effect with 10 replicates per group?
+c) What happens to your answer in (a) if we use $\alpha = 0.01$?
+
+## Exercise 2: Proportions
+
+You want to test whether seed germination increases from 40% to 60% after passing through the gut of *Dromiciops gliroides*. Write a simulation using `rbinom()` and a binomial GLM to find the number of seeds per treatment required for 80% power. Compare the result with `power.prop.test()`.
+
+## Exercise 3: More variable sites
+
+Repeat the example with sites and plants using an intraclass correlation of 0.05 and of 0.5. How does the advantage of adding more sites change?
+
+## Exercise 4: Your own study
+
+Simulate the study that you designed in Exercise 4 of the sampling and design lesson. Which effect can you detect with 80% power? Would you change something in the design?
+
+---
+
+# Recommended Readings
+
+- **Johnson, P.C.D. et al.** (2015). Power analysis for generalized linear mixed models in ecology and evolution. *Methods in Ecology and Evolution*, 6, 133-142.
+- **Green, P. & MacLeod, C.J.** (2016). SIMR: an R package for power analysis of generalized linear mixed models by simulation. *Methods in Ecology and Evolution*, 7, 493-498.
+- **Gelman, A. & Carlin, J.** (2014). Beyond power calculations: assessing type S (sign) and type M (magnitude) errors. *Perspectives on Psychological Science*, 9, 641-651.
+- **Hoenig, J.M. & Heisey, D.M.** (2001). The abuse of power: the pervasive fallacy of power calculations for data analysis. *The American Statistician*, 55, 19-24.
+- **Button, K.S. et al.** (2013). Power failure: why small sample size undermines the reliability of neuroscience. *Nature Reviews Neuroscience*, 14, 365-376.
+- **Cohen, J.** (1988). *Statistical Power Analysis for the Behavioral Sciences*. 2nd ed. Lawrence Erlbaum.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
