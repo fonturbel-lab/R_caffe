@@ -72,6 +72,14 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - Probability Theory, Distributions, and Summary Statistics (English version: `lessons/English/`)
 
+- Sampling and Experimental Design (`lessons/English/`)
+
+- Hypothesis Testing and Statistical Inference (`lessons/English/`)
+
+- Statistical Power and Sample Size (`lessons/English/`)
+
+- Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
+
 
 ### How the lessons connect
 
