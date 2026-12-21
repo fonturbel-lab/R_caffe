@@ -1,0 +1,594 @@
+---
+title: "Hypothesis Testing and Statistical Inference"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# What is inference?
+
+In the numbered lessons of this course we have calculated hundreds of *P*-values. This lesson is about what they mean, what they do not mean, and what we should report next to them.
+
+This is the second of three connected theory lessons:
+
+1. **Sampling and experimental design** (`sampling_design.Rmd`): how to obtain data that can answer our question.
+2. **Hypothesis testing and inference** (this one): what we can conclude from those data.
+3. **Statistical power and sample size** (`statistical_power.Rmd`): how much data we need.
+
+**Statistical inference** is the process of learning about a population from a sample. As samples vary by chance, any conclusion has some uncertainty. Inference does not eliminate that uncertainty: it *measures* it.
+
+## Scientific and statistical hypotheses
+
+These are not the same thing, and confusing them is the origin of many problems:
+
+| Level | Question | Example |
+|-------|----------|---------|
+| **Scientific hypothesis** | How does nature work? | *Dromiciops gliroides* prefers native forests because they offer more shelter and food |
+| **Prediction** | What should we observe if it is true? | There will be more visits to mistletoes in native forests than in plantations |
+| **Statistical hypotheses** | How is it written in terms of parameters? | $H_0: \mu_{native} = \mu_{plantation}$; $H_1: \mu_{native} \neq \mu_{plantation}$ |
+
+A statistical test only evaluates the last row. Rejecting $H_0$ does not prove the scientific hypothesis, as other mechanisms may produce the same pattern (e.g., plantations may have more predators). Going up from the last row to the first one requires a good design and biological knowledge, not a smaller *P*-value.
+
+# The logic of a test
+
+## Building a null distribution by hand
+
+Let's go back to the plants of lesson 03, which were watered with two different amounts of water. Before using any formula, we will build a test from scratch:
+
+```{r plants}
+plants <- read.csv("../../data/03_waterpl.csv", sep = ";",
+                   fileEncoding = "UTF-8-BOM")
+
+plants %>%
+  group_by(treatment) %>%
+  summarise(n = n(), mean = mean(height), sd = sd(height))
+
+obs_diff <- with(plants, mean(height[treatment == "B"]) -
+                         mean(height[treatment == "A"]))
+obs_diff
+```
+
+Plants of treatment B were `r round(obs_diff, 2)` units taller on average. Could this happen just by chance?
+
+Let's think like this: **if water has no effect** ($H_0$), the labels "A" and "B" mean nothing, and each plant would have had the same height with the other label. So, we can shuffle the labels many times and see which differences appear when there is no effect:
+
+```{r permutation, fig.height=4.5}
+set.seed(2025)
+n_perm <- 9999
+perm_diff <- replicate(n_perm, {
+  shuffled <- sample(plants$treatment)
+  mean(plants$height[shuffled == "B"]) - mean(plants$height[shuffled == "A"])
+})
+
+ggplot(data.frame(perm_diff), aes(perm_diff)) +
+  geom_histogram(bins = 60, fill = "#2E86AB", alpha = 0.6) +
+  geom_vline(xintercept = c(-1, 1) * obs_diff, color = "firebrick",
+             linewidth = 1, linetype = c(2, 1)) +
+  labs(x = "Difference between means after shuffling the labels",
+       y = "Number of permutations",
+       title = "What would we see if water had no effect?",
+       subtitle = "Solid line: observed difference | Dashed line: same difference in the other direction")
+```
+
+This is a **null distribution**: the values that our statistic takes when $H_0$ is true. The *P*-value is just the proportion of these values that are *as extreme as, or more extreme than*, the one we observed:
+
+$$P = \frac{\#\{|d_{perm}| \geq |d_{obs}|\} + 1}{n_{perm} + 1}$$
+
+```{r permutation-p}
+p_perm <- (sum(abs(perm_diff) >= abs(obs_diff)) + 1) / (n_perm + 1)
+p_perm
+```
+
+We add 1 because the observed arrangement is also one of the possible arrangements. None of the `r n_perm` permutations was as extreme as our data, so the *P*-value is the smallest one that we can obtain with this number of permutations.
+
+This is exactly how ANOSIM and SIMPER work in lesson 16. It is also the reason why permutations must respect the design: if samples from the same site are paired, shuffling them freely generates a null distribution for a study that we did not do.
+
+## From permutations to the t-test
+
+Shuffling labels thousands of times was not an option a century ago. The alternative was to find a statistic with a known distribution under $H_0$. For two means:
+
+$$t = \frac{\bar{X}_1 - \bar{X}_2}{SE(\bar{X}_1 - \bar{X}_2)} = \frac{\text{signal}}{\text{noise}}$$
+
+```{r t-test}
+tt <- t.test(height ~ treatment, data = plants)
+tt
+```
+
+Almost every test that we use in this course has this structure: *F*, *z*, and $\chi^2$ are also ways of comparing what we observed with what we would expect by chance. The steps are always the same:
+
+1. State $H_0$ and $H_1$.
+2. Choose a statistic that measures how far the data are from $H_0$.
+3. Find the distribution of that statistic when $H_0$ is true (using theory or permutations).
+4. Calculate how extreme our value is in that distribution.
+
+## One tail or two?
+
+A **two-tailed** test looks for differences in both directions. A **one-tailed** test looks only in one direction, and its *P*-value is half of the two-tailed one when the effect goes in the expected direction. This is tempting, but it is valid only if we decided the direction *before* seeing the data, and if a result in the opposite direction would be treated as "no effect". In ecology this is rarely the case, so use two-tailed tests unless you have a very good reason.
+
+# The P-value
+
+## What it is
+
+> **Definition:** The *P*-value is the probability of obtaining a result as extreme as, or more extreme than, the one observed, **if the null hypothesis and all the assumptions of the model are true**.
+
+The second part of the sentence is essential. A small *P*-value tells us that the data are not very compatible with the *whole* model: $H_0$, but also independence, distribution, and random sampling. As we saw in the design lesson, ignoring the sites was enough to obtain a very small *P*-value from two identical habitats.
+
+## What it is not
+
+| It is common to read that... | Actually... |
+|------------------------------|-------------|
+| "*P* = 0.03 means a 3% probability that $H_0$ is true" | *P* is calculated *assuming* that $H_0$ is true. It cannot be its probability |
+| "*P* = 0.03 means a 3% probability that the result is due to chance" | It is the same mistake with different words |
+| "*P* > 0.05 shows that there is no effect" | It shows that we could not detect it. Absence of evidence is not evidence of absence |
+| "A smaller *P* means a larger effect" | *P* mixes effect size, variability, and sample size |
+| "*P* < 0.05 means that the effect is important" | Statistical significance is not biological relevance |
+| "*P* = 0.04 and *P* = 0.06 are different results" | They are almost the same evidence |
+
+The confusion in the first row is about the direction of a conditional probability, as we saw with Bayes' theorem in the probability lesson:
+
+$$P(\text{data} \mid H_0) \neq P(H_0 \mid \text{data})$$
+
+The probability of having spots given that you are a jaguar is very high. The probability of being a jaguar given that you have spots is not (you may be a Dalmatian).
+
+## How do P-values behave?
+
+Let's simulate 10,000 studies with no effect, and 10,000 studies with a real effect:
+
+```{r p-distribution, fig.width=10, fig.height=4}
+set.seed(2025)
+sim_p <- function(effect, n = 20) t.test(rnorm(n), rnorm(n, effect))$p.value
+
+p_values <- data.frame(
+  p = c(replicate(10000, sim_p(0)), replicate(10000, sim_p(0.6))),
+  scenario = rep(c("No effect (H0 is true)", "Real effect (0.6 SD)"), each = 10000)
+)
+p_values$scenario <- factor(p_values$scenario, levels = unique(p_values$scenario))
+
+ggplot(p_values, aes(p)) +
+  geom_histogram(breaks = seq(0, 1, 0.05), fill = "#2E86AB", alpha = 0.6,
+                 color = "white") +
+  geom_vline(xintercept = 0.05, color = "firebrick", linetype = 2) +
+  facet_wrap(~scenario) +
+  labs(x = "P-value", y = "Number of studies",
+       title = "Distribution of P-values in 10,000 studies (n = 20 per group)")
+```
+
+```{r p-proportions}
+p_values %>%
+  group_by(scenario) %>%
+  summarise(proportion_significant = mean(p < 0.05))
+```
+
+- When $H_0$ is true, **all *P*-values are equally likely**. A value of 0.02 is as easy to obtain as 0.87. About 5% of them are below 0.05 by definition.
+- When there is an effect, small values are more common, but there is a lot of variation. The *same* study, repeated exactly, may give *P* = 0.001 or *P* = 0.4.
+
+For this reason, one *P*-value should never be the only support for a conclusion.
+
+# Two ways of being wrong
+
+## Type I and type II errors
+
+|  | $H_0$ is true (no effect) | $H_0$ is false (there is an effect) |
+|--|---------------------------|--------------------------------------|
+| **We reject $H_0$** | Type I error (false positive), probability $\alpha$ | Correct decision, probability $1 - \beta$ (**power**) |
+| **We do not reject $H_0$** | Correct decision, probability $1 - \alpha$ | Type II error (false negative), probability $\beta$ |
+
+```{r errors, fig.height=4.5}
+x <- seq(-4, 7, length.out = 600)
+curves <- data.frame(x = x, H0 = dnorm(x), H1 = dnorm(x, 2.8))
+crit <- qnorm(0.975)
+
+ggplot(curves, aes(x)) +
+  geom_area(data = subset(curves, x < crit), aes(y = H1), fill = "#F2A541", alpha = 0.6) +
+  geom_area(data = subset(curves, x > crit), aes(y = H0), fill = "firebrick", alpha = 0.7) +
+  geom_area(data = subset(curves, x < -crit), aes(y = H0), fill = "firebrick", alpha = 0.7) +
+  geom_line(aes(y = H0), linewidth = 1) +
+  geom_line(aes(y = H1), linewidth = 1, color = "#2E86AB") +
+  geom_vline(xintercept = crit, linetype = 2) +
+  annotate("text", x = -0.2, y = 0.43, label = "H0: no effect") +
+  annotate("text", x = 3, y = 0.43, label = "H1: real effect", color = "#2E86AB") +
+  annotate("text", x = 1, y = 0.035, label = "beta") +
+  annotate("text", x = 3.4, y = 0.12, label = "power", color = "#2E86AB") +
+  annotate("segment", x = 4.6, y = 0.09, xend = 2.25, yend = 0.015,
+           arrow = arrow(length = unit(0.2, "cm")), color = "firebrick") +
+  annotate("text", x = 4.7, y = 0.09, label = "alpha / 2", color = "firebrick", hjust = 0) +
+  labs(x = "Test statistic", y = "Density",
+       title = "The balance between both types of error",
+       subtitle = "Dashed line: critical value for alpha = 0.05 (two-tailed)")
+```
+
+If we move the critical value to the right (a smaller $\alpha$), we have fewer false positives but more false negatives. The only way to reduce both errors is to separate the curves (with a larger effect) or to make them narrower (with less noise or more replicates).
+
+Both errors have consequences. If we are evaluating whether a pesticide affects native bees, a false negative may be much worse than a false positive. The value of 0.05 is a convention, not a law of nature.
+
+## How many significant results are false?
+
+The value $\alpha = 0.05$ does **not** mean that 5% of significant results are false. That depends on the power ($1 - \beta$) and on how plausible our hypotheses were from the beginning. If $\pi$ is the proportion of tested hypotheses that are true, Bayes' theorem gives:
+
+$$P(H_0 \mid \text{significant}) = \frac{\alpha (1 - \pi)}{\alpha (1 - \pi) + (1 - \beta)\, \pi}$$
+
+```{r false-discoveries, fig.height=4.5}
+fdr_data <- expand.grid(prior = seq(0.02, 0.98, 0.01), power = c(0.2, 0.5, 0.8))
+fdr_data$fdr <- with(fdr_data,
+                     0.05 * (1 - prior) / (0.05 * (1 - prior) + power * prior))
+
+ggplot(fdr_data, aes(prior, fdr, color = factor(power))) +
+  geom_line(linewidth = 1.1) +
+  geom_hline(yintercept = 0.05, linetype = 2) +
+  scale_color_manual(values = c("firebrick", "#A23B72", "#2E86AB")) +
+  labs(x = "Proportion of tested hypotheses that are true",
+       y = "Proportion of significant\nresults that are false",
+       color = "Power",
+       title = "A significant result is not always reliable",
+       subtitle = "alpha = 0.05 | Dashed line: 5%")
+```
+
+If only 1 out of 10 of our hypotheses is true and our power is 20%, `r round(100 * (0.05 * 0.9) / (0.05 * 0.9 + 0.2 * 0.1))`% of our significant results will be false. With a power of 80%, this value decreases to `r round(100 * (0.05 * 0.9) / (0.05 * 0.9 + 0.8 * 0.1))`%. So, low power is not only a problem when we do *not* find differences: it also makes us trust less in the differences that we do find.
+
+# Confidence intervals
+
+## What does 95% mean?
+
+A **confidence interval** is a range of values of the parameter that are compatible with our data. For a mean:
+
+$$\bar{X} \pm t_{0.975,\, n-1} \times \frac{s}{\sqrt{n}}$$
+
+The 95% refers to the *procedure*: if we repeated the study many times, 95% of the intervals would include the true value. Let's do it:
+
+```{r ci-coverage, fig.height=6}
+set.seed(2025)
+true_mu <- 25   # true body weight of D. gliroides (g), hypothetical
+ci_sim <- bind_rows(lapply(1:100, function(i) {
+  ci <- t.test(rnorm(15, true_mu, 5))$conf.int
+  data.frame(study = i, lower = ci[1], upper = ci[2])
+}))
+ci_sim$includes <- ci_sim$lower <= true_mu & ci_sim$upper >= true_mu
+
+ggplot(ci_sim, aes(y = study, color = includes)) +
+  geom_segment(aes(x = lower, xend = upper, yend = study), linewidth = 0.7) +
+  geom_vline(xintercept = true_mu, linetype = 2) +
+  scale_color_manual(values = c("TRUE" = "#2E86AB", "FALSE" = "firebrick"),
+                     labels = c("TRUE" = "Yes", "FALSE" = "No")) +
+  labs(x = "Body weight (g)", y = "Study", color = "Includes the\ntrue mean?",
+       title = "95% confidence intervals from 100 studies",
+       subtitle = "n = 15 individuals per study | Dashed line: true mean")
+```
+
+In this simulation, `r sum(ci_sim$includes)` of the 100 intervals include the true mean. In real life we have only one of these lines, and we do not know its color.
+
+Strictly speaking, once the interval has been calculated we cannot say that "there is a 95% probability that the parameter is inside". That sentence is correct for the **credible intervals** of Bayesian statistics (lesson 22), which are based on a different definition of probability.
+
+## Why they are more useful than a P-value
+
+A 95% confidence interval that does not include zero corresponds to *P* < 0.05, so it contains the same information as the test. But it also shows **how large** the effect may be and **how precisely** we know it. Let's compare five hypothetical studies on the effect of a restoration program on bird richness, and suppose that a change of fewer than 2 species is not relevant for management:
+
+```{r ci-scenarios, fig.width=10, fig.height=4.2}
+sc <- data.frame(
+  study = LETTERS[1:5],
+  est = c(5, 0.8, 4, 0.2, 3),
+  half = c(1.8, 0.5, 5, 1, 2.6),
+  reading = c("Significant and relevant",
+              "Significant, but irrelevant",
+              "Not significant, inconclusive",
+              "Not significant, and we can rule out relevant effects",
+              "Significant, but relevance is uncertain")
+)
+sc$label <- factor(paste0(sc$study, ". ", sc$reading),
+                   levels = rev(paste0(sc$study, ". ", sc$reading)))
+
+ggplot(sc, aes(est, label)) +
+  annotate("rect", xmin = -2, xmax = 2, ymin = -Inf, ymax = Inf, fill = "grey85") +
+  geom_vline(xintercept = 0, linetype = 2) +
+  geom_segment(aes(x = est - half, xend = est + half, yend = label),
+               linewidth = 1.1, color = "#2E86AB") +
+  geom_point(size = 3.5, color = "#2E86AB") +
+  labs(x = "Change in bird richness (95% CI)", y = NULL,
+       title = "Same tests, very different conclusions",
+       subtitle = "Grey area: changes too small to be relevant")
+```
+
+Compare C and D. Both are "not significant", but they say opposite things. Study D provides good evidence that the effect is small. Study C tells us that we do not know: the effect could be negative, zero, or very large.
+
+## A real example: no evidence, or evidence of no effect?
+
+In lesson 11 we worked with the visits of *Dromiciops gliroides* to 70 mistletoe plants. Do visits differ between native forests and novel habitats (*Eucalyptus* plantations)? Let's fit a negative binomial GLM with habitat as the only predictor:
+
+```{r mistletoe}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+table(mistletoe$s250clasif)
+
+mod_dg <- MASS::glm.nb(dg_visits ~ s250clasif, data = mistletoe)
+p_dg <- coef(summary(mod_dg))["s250clasifNovel", "Pr(>|z|)"]
+
+# Rate ratio: visits in novel habitats relative to native forests
+est <- coef(mod_dg)["s250clasifNovel"]
+se <- sqrt(vcov(mod_dg)["s250clasifNovel", "s250clasifNovel"])
+rr <- exp(c(ratio = unname(est), lower = unname(est - 1.96 * se),
+            upper = unname(est + 1.96 * se)))
+
+round(p_dg, 2)
+round(rr, 2)
+```
+
+With *P* = `r round(p_dg, 2)`, it is tempting to write *"habitat does not affect Dromiciops visits"*. But look at the interval: visits in novel habitats could be from `r round(rr["lower"], 2)` to `r round(rr["upper"], 2)` times those in native forests. That is, our data are compatible with a reduction to less than half, and also with twice as many visits.
+
+The correct conclusion is: *"we did not find evidence of a difference, but our data cannot rule out large effects in either direction"*. In the power lesson we will find out how many plants we would need to answer this question.
+
+## The difference between "significant" and "not significant"
+
+There is another very common mistake: *"the treatment had an effect in site 1 (P = 0.01) but not in site 2 (P = 0.20), so the effect differs between sites"*. This is not correct, because we never compared the two effects. Suppose that:
+
+```{r gelman-stern}
+effects <- data.frame(site = c("Site 1", "Site 2"),
+                      effect = c(25, 13), se = c(9.7, 10.1))
+effects$p <- 2 * pnorm(-abs(effects$effect / effects$se))
+effects
+
+# Is the difference between both effects significant?
+diff_eff <- 25 - 13
+diff_se <- sqrt(9.7^2 + 10.1^2)
+2 * pnorm(-abs(diff_eff / diff_se))
+```
+
+There is no evidence that the sites are different. To claim that an effect changes between groups, we must test the **interaction** (lesson 05).
+
+# Effect size
+
+## Significance depends on sample size
+
+With enough data, any difference will be significant, because no two populations are *exactly* equal. Let's use a tiny real difference (0.05 standard deviations) with increasing sample sizes:
+
+```{r tiny-effect}
+set.seed(2025)
+tiny <- bind_rows(lapply(c(20, 200, 2000, 20000, 200000), function(n) {
+  t1 <- t.test(rnorm(n, 0.05), rnorm(n, 0))
+  data.frame(n_per_group = format(n, big.mark = ",", scientific = FALSE),
+             difference = round(unname(diff(rev(t1$estimate))), 3),
+             lower = round(t1$conf.int[1], 3),
+             upper = round(t1$conf.int[2], 3),
+             p_value = signif(t1$p.value, 2))
+}))
+tiny
+```
+
+The real effect is the same in all the rows. Only our certainty about it changed. This is why we must always report an **effect size**, which answers the question that really matters: *how large is it?*
+
+## Which effect size should I report?
+
+| Situation | Effect size | Lesson |
+|-----------|-------------|--------|
+| Two means, familiar units | Difference between means (in the original units) | 03 |
+| Two means, comparing across studies | Cohen's $d$ or Hedges' $g$ | 21 |
+| ANOVA | $\eta^2$, partial $\eta^2$ | 05, 06 |
+| Correlation and regression | $r$, slope, $R^2$ | 08, 09 |
+| Counts (log link) | Rate ratio, $e^{\beta}$ | 11, 12 |
+| Binary response (logit link) | Odds ratio, $e^{\beta}$ | 11, 14 |
+| Community composition | ANOSIM $R$ | 16 |
+
+Whenever possible, use the **original units**: "plants were 3 cm taller" is easier to understand than "$d$ = 0.5". Standardized measures are useful when the units are arbitrary or when we want to combine studies. The most common one is:
+
+$$d = \frac{\bar{X}_1 - \bar{X}_2}{s_{pooled}} \qquad s_{pooled} = \sqrt{\frac{(n_1 - 1)s_1^2 + (n_2 - 1)s_2^2}{n_1 + n_2 - 2}}$$
+
+```{r cohen-d}
+stats_pl <- plants %>%
+  group_by(treatment) %>%
+  summarise(m = mean(height), s = sd(height), n = n())
+
+s_pooled <- with(stats_pl, sqrt(sum((n - 1) * s^2) / (sum(n) - 2)))
+d_plants <- diff(stats_pl$m) / s_pooled
+d_plants
+```
+
+# Multiple comparisons
+
+## The more we look, the more we find
+
+If we run one test with $\alpha = 0.05$, the probability of a false positive is 5%. If we run $m$ independent tests, the probability of having **at least one** false positive is:
+
+$$FWER = 1 - (1 - \alpha)^m$$
+
+```{r fwer, fig.height=4.2}
+fwer <- data.frame(m = 1:60, p = 1 - 0.95^(1:60))
+
+ggplot(fwer, aes(m, p)) +
+  geom_line(color = "#2E86AB", linewidth = 1.2) +
+  geom_point(data = subset(fwer, m %in% c(1, 3, 10, 20)), color = "firebrick", size = 3) +
+  geom_text(data = subset(fwer, m %in% c(1, 3, 10, 20)),
+            aes(label = paste0(m, ifelse(m == 1, " test: ", " tests: "), round(100 * p), "%")),
+            hjust = -0.15, vjust = 1, color = "firebrick", size = 3.8) +
+  ylim(0, 1) +
+  labs(x = "Number of tests", y = "P(at least one false positive)",
+       title = "False positives accumulate")
+```
+
+This is why in lesson 03 we used an ANOVA instead of three t-tests, and why post-hoc tests such as Tukey's (lessons 04 and 05) adjust their *P*-values.
+
+## How to correct them
+
+| Method | What it controls | Characteristics |
+|--------|------------------|-----------------|
+| **Bonferroni** | Probability of at least one false positive (FWER) | Multiplies each *P* by $m$. Simple, but very strict |
+| **Holm** | FWER | Sequential version of Bonferroni. Always at least as powerful, so there is no reason to prefer Bonferroni |
+| **Tukey** | FWER | Specific for all the pairwise comparisons after an ANOVA |
+| **Benjamini-Hochberg (FDR)** | Expected proportion of false positives among the significant results | Less strict. Useful with many tests (e.g., dozens of species) |
+
+Let's simulate a study in which we compare the abundance of 20 species between two habitats. Only the first 5 species really respond to habitat. We will repeat the study 1,000 times and count the correct and incorrect detections:
+
+```{r p-adjust}
+set.seed(2025)
+effects_sp <- c(rep(1.3, 5), rep(0, 15))   # 5 real effects, 15 null effects
+real <- effects_sp > 0
+methods <- c("none", "bonferroni", "holm", "BH")
+
+one_community <- function() {
+  p_raw <- sapply(effects_sp, function(e) t.test(rnorm(15, e), rnorm(15))$p.value)
+  sapply(methods, function(m) {
+    sig <- p.adjust(p_raw, m) < 0.05
+    c(true_pos = sum(sig & real), false_pos = sum(sig & !real))
+  })
+}
+adj <- replicate(1000, one_community())
+
+data.frame(
+  method = methods,
+  real_effects_found = round(rowMeans(adj["true_pos", , ]), 1),      # out of 5
+  false_positives = round(rowMeans(adj["false_pos", , ]), 2),        # out of 15
+  studies_with_false_positives = paste0(round(100 * rowMeans(adj["false_pos", , ] > 0)), "%"),
+  row.names = NULL
+)
+```
+
+There is no perfect option. Corrections remove false positives, but they also lose some real effects. As a general rule, use Holm or Tukey for a few planned comparisons, and FDR for exploring many responses.
+
+## The comparisons that nobody sees
+
+Multiplicity is also present when we make decisions *after looking at the data*: removing an outlier, trying three transformations, adding a covariate, or splitting by sex. Even if we report only one test, we took one of many possible paths. This is known as *P*-hacking or, when it is not intentional, "the garden of forking paths".
+
+One of the most common cases is adding replicates until the result becomes significant. Let's simulate it with **no real effect**: we start with 10 replicates per group, and we add 5 more every time the test is not significant, up to 50.
+
+```{r optional-stopping}
+set.seed(2025)
+peeking <- function() {
+  a <- rnorm(50); b <- rnorm(50)   # no difference between groups
+  looks <- seq(10, 50, by = 5)
+  p <- sapply(looks, function(n) t.test(a[1:n], b[1:n])$p.value)
+  c(fixed_n = p[length(p)] < 0.05, peeking = any(p < 0.05))
+}
+peek <- rowMeans(replicate(4000, peeking()))
+round(100 * peek, 1)   # percentage of false positives
+```
+
+With a fixed sample size, we have `r round(100 * peek["fixed_n"], 1)`% of false positives. By looking at the data every 5 replicates, we have `r round(100 * peek["peeking"], 1)`%. The solution is to decide the sample size **before** starting, which is the topic of the next lesson.
+
+# How to write the results
+
+A complete result has four parts: **direction, size, uncertainty, and evidence**. *P*-values go at the end of the sentence, not at the beginning.
+
+| Instead of... | Write... |
+|---------------|----------|
+| "There were significant differences (*P* < 0.05)" | "Plants of treatment B were `r round(obs_diff, 2)` units taller than those of treatment A (95% CI: `r round(-tt$conf.int[2], 2)` to `r round(-tt$conf.int[1], 2)`; Welch's *t* = `r round(-tt$statistic, 2)`, df = `r round(tt$parameter, 1)`, *P* < 0.001)" |
+| "Habitat had no effect on visits (*P* > 0.05)" | "We found no evidence of a difference in visits between habitats (rate ratio = `r round(rr["ratio"], 2)`, 95% CI: `r round(rr["lower"], 2)` to `r round(rr["upper"], 2)`, *P* = `r round(p_dg, 2)`), but the interval includes large effects" |
+| "The effect was marginally significant (*P* = 0.06)" | "There was weak evidence of an increase (estimate, 95% CI, *P* = 0.06)" |
+| "*P* = 0.000" | "*P* < 0.001" |
+
+Muff et al. (2022) propose to use the **language of evidence** instead of a yes/no decision:
+
+| *P*-value | Evidence against $H_0$ |
+|-----------|------------------------|
+| < 0.001 | Very strong |
+| 0.001 - 0.01 | Strong |
+| 0.01 - 0.05 | Moderate |
+| 0.05 - 0.1 | Weak |
+| > 0.1 | Little or none |
+
+These limits are approximate, and they are not five new thresholds to worship.
+
+# Other ways of doing inference
+
+Testing null hypotheses is one tool, not the only one:
+
+| Approach | Question it answers | Lesson |
+|----------|---------------------|--------|
+| **Null hypothesis testing** | Are the data compatible with "no effect"? | 03 to 09 |
+| **Estimation** | How large is the effect, and how precisely do we know it? | All |
+| **Model selection** | Which of these models is better supported by the data? | 10 |
+| **Bayesian inference** | How probable are different values of the parameter, given the data and what we knew before? | 22 |
+| **Meta-analysis** | What do all the studies say together? | 21 |
+
+> **Do not mix approaches without thinking.** For example, selecting a model using AIC and then reporting its *P*-values as if it was the only model that we tried gives results that are too optimistic.
+
+# Key ideas
+
+- A test compares our data with what we would expect if there was no effect.
+- The *P*-value is not the probability that $H_0$ is true, nor a measure of the importance of an effect.
+- "Not significant" does not mean "no effect". Look at the confidence interval.
+- Always report the effect size and its uncertainty.
+- To claim that two effects are different, compare them directly.
+- Every additional test, visible or not, increases the probability of false positives.
+- No test can fix a bad design.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: True or false
+
+A study found that bees visited more flowers in warmed plots than in control plots (*P* = 0.04). Which of these sentences are correct? Explain why.
+
+a) There is a 96% probability that warming affects bees.
+b) If warming had no effect, we would find a difference this large or larger in 4% of the studies.
+c) If we repeat the study, we have a 96% probability of finding a significant result.
+d) Warming has a strong effect on bees.
+
+## Exercise 2: Your own permutation test
+
+Use the first two populations (`Pop1` and `Pop2`) of the cactus data (`../../data/04-cactus.txt`, lesson 04) to compare their **medians** using a permutation test. Is there a classic test for this? What is the advantage of permutations?
+
+## Exercise 3: Intervals
+
+Repeat the simulation of 100 confidence intervals with $n = 5$ and with $n = 60$. What changes: the proportion of intervals that include the true mean, their width, or both?
+
+## Exercise 4: Rewrite the results
+
+Take a paper from your field that reports results only with *P*-values. Choose three sentences and rewrite them including direction, size, and uncertainty. Is all the information you need available in the paper?
+
+---
+
+# Recommended Readings
+
+- **Wasserstein, R.L. & Lazar, N.A.** (2016). The ASA statement on p-values: context, process, and purpose. *The American Statistician*, 70, 129-133.
+- **Greenland, S. et al.** (2016). Statistical tests, *P* values, confidence intervals, and power: a guide to misinterpretations. *European Journal of Epidemiology*, 31, 337-350.
+- **Muff, S. et al.** (2022). Rewriting results sections in the language of evidence. *Trends in Ecology & Evolution*, 37, 203-210.
+- **Gelman, A. & Stern, H.** (2006). The difference between "significant" and "not significant" is not itself statistically significant. *The American Statistician*, 60, 328-331.
+- **Benjamini, Y. & Hochberg, Y.** (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society B*, 57, 289-300.
+- **Gotelli, N.J. & Ellison, A.M.** (2013). *A Primer of Ecological Statistics*. 2nd ed. Sinauer. Chapter 4.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
