@@ -409,7 +409,7 @@ Two claims fail clearly: seedlings are **not** independent of the habitat or of 
 
 # Good and bad controls
 
-This table summarizes the most frequent situations (adapted from Cinelli et al. 2022). $X$ is the exposure, $Y$ the outcome, and $Z$ the variable that we are considering:
+This table summarizes the most frequent situations (adapted from Cinelli et al. 2024). $X$ is the exposure, $Y$ the outcome, and $Z$ the variable that we are considering:
 
 | Role of Z | Diagram | Include Z? | Why |
 |---|---|---|---|
@@ -450,9 +450,9 @@ A DAG says *which* variables are connected. A structural equation model (lesson 
 
 ## Tools to work with DAGs
 
-For larger DAGs, finding the adjustment sets and the implied independences by hand is difficult. The R package `dagitty` (also available as a web application at [dagitty.net](https://www.dagitty.net)) does it for us. If you want to try it, install the package (`install.packages("dagitty")`) and run this code:
+For larger DAGs, finding the adjustment sets and the implied independences by hand is difficult. The R package `dagitty` (also available as a web application at [dagitty.net](https://www.dagitty.net)) does it for us (install it once with `install.packages("dagitty")`). We give it the DAG, and ask for the variables needed to estimate an effect:
 
-```{r dagitty-example, eval=FALSE}
+```{r dagitty-example}
 library(dagitty)
 
 dag <- dagitty("dag {
@@ -463,15 +463,15 @@ dag <- dagitty("dag {
 }")
 
 adjustmentSets(dag, exposure = "dg", outcome = "seed")
-#> { crop, novel }
 
 adjustmentSets(dag, exposure = "novel", outcome = "seed", effect = "direct")
-#> { crop, dg }
 
 # Independences implied by our first DAG (without the two direct arrows)
 first_dag <- dagitty("dag { flowers -> crop -> dg -> seed; novel -> dg }")
 impliedConditionalIndependencies(first_dag)
 ```
+
+The answers are the same that we found by hand: crop size and habitat for the effect of visits, crop size and visits for the direct effect of the habitat, and the independences that we tested in the previous section (`_||_` means "independent of"). The last claim, `flwr _||_ seed | crop`, is another version of the claim about flowers that we already tested.
 
 ---
 
@@ -515,9 +515,9 @@ Draw the DAG of the study that you designed in the sampling design lesson. Which
 - **Pearl, J. & Mackenzie, D.** (2018). *The Book of Why: The New Science of Cause and Effect*. Basic Books.
 - **McElreath, R.** (2020). *Statistical Rethinking: A Bayesian Course with Examples in R and Stan*. 2nd ed. CRC Press. Chapters 5 and 6.
 - **Shipley, B.** (2016). *Cause and Correlation in Biology: A User's Guide to Path Analysis, Structural Equations and Causal Inference with R*. 2nd ed. Cambridge University Press.
-- **Cinelli, C., Forney, A. & Pearl, J.** (2022). A crash course in good and bad controls. *Sociological Methods & Research*, 53, 1071-1104.
+- **Cinelli, C., Forney, A. & Pearl, J.** (2024). A crash course in good and bad controls. *Sociological Methods & Research*, 53, 1071-1104. https://doi.org/10.1177/00491241221099552
 - **Westreich, D. & Greenland, S.** (2013). The Table 2 fallacy: presenting and interpreting confounder and modifier coefficients. *American Journal of Epidemiology*, 177, 292-298.
-- **Arif, S. & MacNeil, M.A.** (2022). Predictive models aren't for causal inference. *Ecology Letters*, 25, 1741-1745.
+- **Arif, S. & MacNeil, M.A.** (2022). Predictive models aren't for causal inference. *Ecology Letters*, 25, 1741-1745. https://doi.org/10.1111/ele.14033
 - **Laubach, Z.M., Murray, E.J., Hoke, K.L., Safran, R.J. & Perng, W.** (2021). A biologist's guide to model selection and causal inference. *Proceedings of the Royal Society B*, 288, 20202815.
 - **Pearl, J.** (2009). *Causality: Models, Reasoning, and Inference*. 2nd ed. Cambridge University Press.
 
