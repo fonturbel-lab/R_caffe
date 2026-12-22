@@ -1,0 +1,528 @@
+---
+title: "Causal Thinking: DAGs, Confounders, and Colliders"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(MASS)        # negative binomial GLMs
+library(DiagrammeR)  # to draw causal diagrams
+
+# MASS also has a select() function, so we keep the one from dplyr
+select <- dplyr::select
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Which variables should I put in my model?
+
+This is one of the most frequent questions in data analysis, and the most common answer is "all the variables that I measured", or "the variables selected by AIC" (lesson 10). Both answers may be wrong, and this lesson explains why.
+
+In the sampling design lesson we saw that most ecological studies are **observational**: we cannot assign fire, deforestation, or *Eucalyptus* plantations at random. Without randomization, the groups that we compare may differ in many other ways, and a regression will happily attribute those differences to our predictor. The usual warning is "correlation is not causation". This lesson goes one step further: it shows *when* a correlation can be interpreted as a causal effect, and which variables we need (and need **not**) to include to get there.
+
+The answer does not come from the data. It comes from what we know about the system, written down as a **causal diagram**.
+
+> **Two different goals.** If we want to *predict* (for example, where a species will be found), any variable that improves the predictions is welcome, and AIC or cross-validation are the right tools. If we want to *explain* (what happens to seedlings if a forest is replaced by a plantation?), we need to estimate a causal effect, and the choice of variables must follow the causal diagram. This lesson is about the second goal.
+
+---
+
+# Drawing our assumptions: DAGs
+
+A **directed acyclic graph** (DAG) is a diagram in which each variable is a node and each arrow means "directly causes". *Directed* means that arrows have a direction, and *acyclic* means that we cannot start at a variable, follow the arrows, and return to the same variable (nothing causes itself).
+
+Let's go back to the mistletoe *Tristerix corymbosus* (lessons 11 and 23). This is a simple DAG for its recruitment:
+
+```{r dag-mistletoe, fig.height=3}
+grViz("
+digraph recruitment {
+  graph [rankdir = LR]
+  node [shape = box, style = filled, fillcolor = '#FFF5E6', fontname = Helvetica]
+  flowers [label = 'Flowers']
+  novel [label = 'Novel habitat']
+  crop [label = 'Crop size']
+  dg [label = 'Dromiciops\nvisits']
+  seed [label = 'Seedlings', fillcolor = '#D6E9F8']
+  flowers -> crop -> dg -> seed
+  novel -> dg
+}
+")
+```
+
+This diagram says that flowers determine the number of fruits (crop size), that *Dromiciops gliroides* visits depend on crop size and on the habitat, and that seedlings depend on the visits of the disperser. Some vocabulary:
+
+| Term | Meaning | Example in the DAG |
+|---|---|---|
+| **Parent / child** | A variable with an arrow to another one | Crop size is a parent of visits |
+| **Ancestor / descendant** | Connected by a chain of arrows in the same direction | Flowers are ancestors of seedlings |
+| **Path** | Any sequence of connected nodes, ignoring the direction of the arrows | Novel habitat – visits – crop size |
+| **Causal path** | A path where all arrows go from the cause to the effect | Flowers → crop → visits → seedlings |
+| **Exposure** | The variable whose effect we want to know | Visits |
+| **Outcome** | The response | Seedlings |
+
+> **The missing arrows are the strongest assumptions.** An arrow says that there *may* be an effect (it can be zero). A missing arrow says that there is *no* direct effect at all. Here, there is no arrow from the habitat to seedlings, so we assume that plantations affect seedlings *only* through dispersers. We will test this assumption later.
+
+---
+
+# Three basic structures
+
+Any DAG, however complex, is built from three basic structures. Each one behaves differently when we include (or "adjust for", "control for", "condition on") the variable in the middle.
+
+```{r dag-three, fig.height=3}
+grViz("
+digraph three {
+  graph [rankdir = TB, nodesep = 0.4]
+  node [shape = box, style = filled, fillcolor = '#FFF5E6', fontname = Helvetica]
+  subgraph cluster_fork {
+    label = 'Fork (confounder)'; fontname = Helvetica; color = grey70
+    Z1 [label = 'Z', fillcolor = '#F2A541']
+    X1 [label = 'X']; Y1 [label = 'Y']
+    Z1 -> X1; Z1 -> Y1
+  }
+  subgraph cluster_chain {
+    label = 'Chain (mediator)'; fontname = Helvetica; color = grey70
+    X2 [label = 'X']; M2 [label = 'M', fillcolor = '#F2A541']; Y2 [label = 'Y']
+    X2 -> M2 -> Y2
+    {rank = same; X2; M2; Y2}
+  }
+  subgraph cluster_collider {
+    label = 'Collider'; fontname = Helvetica; color = grey70
+    X3 [label = 'X']; Y3 [label = 'Y']; C3 [label = 'C', fillcolor = '#F2A541']
+    X3 -> C3; Y3 -> C3
+  }
+}
+")
+```
+
+| Structure | Is X associated with Y through it? | If we include the middle variable |
+|---|---|---|
+| **Fork:** X ← Z → Y | Yes (spurious association) | The path is **closed**: good |
+| **Chain:** X → M → Y | Yes (real, indirect effect) | The path is **closed**: we lose the indirect effect |
+| **Collider:** X → C ← Y | No | The path is **opened**: we create a spurious association |
+
+Let's see each one with a simulation. All the data in this section are **simulated**, so we know the true effects.
+
+## The fork: a confounder
+
+*Dromiciops gliroides* builds its nests with moss, so we may wonder if moss cover increases its abundance. But old-growth forests have more moss *and* more food and refuges for *Dromiciops*. Forest age is a **confounder**: a common cause of the predictor and the response. In our simulation, moss has **no effect** on *Dromiciops*:
+
+```{r fork-sim}
+n <- 60  # sites
+set.seed(19)
+
+fork <- data.frame(age = rnorm(n)) |>                     # forest age (standardized)
+  mutate(moss = 0.5 * age + rnorm(n, sd = sqrt(0.25)),    # moss depends on age
+         dromiciops = 0 * moss + 0.8 * age + rnorm(n))    # moss has NO effect
+
+coef(lm(dromiciops ~ moss, data = fork))["moss"]          # without forest age
+coef(lm(dromiciops ~ moss + age, data = fork))["moss"]    # with forest age
+```
+
+Without forest age, moss seems to have a strong positive effect. With forest age in the model, the effect disappears, as it should.
+
+```{r fork-plot, fig.height=4}
+ggplot(fork, aes(moss, dromiciops, color = age)) +
+  geom_point(size = 2.5) +
+  geom_smooth(method = "lm", se = FALSE, color = "black") +
+  scale_color_gradient(low = "#F2A541", high = "#2E86AB", name = "Forest age\n(standardized)") +
+  labs(x = "Moss cover (standardized)", y = "Dromiciops abundance (standardized)",
+       title = "A correlation without causation",
+       subtitle = "Simulated data | Moss has no effect, forest age causes both")
+```
+
+The size of the error can be calculated. If the true model is $Y = \beta X + \gamma Z + \varepsilon$ and we omit $Z$, the slope that we estimate for $X$ is, on average:
+
+$$
+\hat{\beta}_{\text{without } Z} = \beta + \gamma \, \frac{\text{cov}(X, Z)}{\text{var}(X)}
+$$
+
+This is the **omitted variable bias**. It disappears only if the confounder does not affect the response ($\gamma = 0$) or if it is not related to the predictor ($\text{cov}(X, Z) = 0$). Randomization works precisely because it makes the second term equal to zero. In our simulation, $\beta = 0$, $\gamma = 0.8$, $\text{cov}(X, Z) = 0.5$ and $\text{var}(X) = 0.5^2 + 0.25 = 0.5$, so we expect a slope of $0.8 \times 0.5 / 0.5 = 0.8$ for an effect that does not exist.
+
+## The chain: a mediator
+
+Now an experiment. We exclude cattle from 30 of 60 plots, chosen **at random**. Without grazing, plant cover increases, and lizards are more abundant where there is more cover. Plant cover is a **mediator**: the effect of the exclusion travels through it.
+
+```{r chain-sim}
+set.seed(34)
+chain <- data.frame(exclusion = rep(0:1, each = n / 2)) |>
+  mutate(cover = 1.0 * exclusion + rnorm(n),          # exclusion increases cover
+         lizards = 0.6 * cover + rnorm(n))            # cover increases lizards
+
+coef(lm(lizards ~ exclusion, data = chain))["exclusion"]          # total effect
+coef(lm(lizards ~ exclusion + cover, data = chain))["exclusion"]  # "controlling" for cover
+```
+
+The true total effect of the exclusion is $1.0 \times 0.6 = 0.6$. The first model estimates it. The second model, which "controls" for plant cover, says that the exclusion has almost no effect on lizards. Both models are correct, but they answer **different questions**: the second one estimates the **direct** effect (the effect that is *not* mediated by cover), which in our simulation is zero. If our question is "does excluding cattle help lizards?", including cover is a mistake known as **overcontrol**.
+
+> Notice that randomization does not protect us from this mistake. It removes the confounders, but we can still destroy the effect we want to measure by adjusting for a variable that the treatment itself changes (a **post-treatment** variable).
+
+## The collider: a common effect
+
+Finally, we want to know if *Dromiciops* is less abundant in *Eucalyptus* plantations. We also measured the proportion of mistletoe fruits removed from each plant, and it seems a good idea to include it ("more fruits removed, more *Dromiciops*"). But fruit removal is caused by both variables: by *Dromiciops*, and by the habitat (in plantations, birds also remove fruits). Fruit removal is a **collider**.
+
+```{r collider-sim}
+set.seed(13)
+collider <- data.frame(novel = rep(0:1, each = n / 2)) |>
+  mutate(dromiciops = -0.5 * novel + rnorm(n),                       # true effect: -0.5
+         removal = 1.0 * novel + 0.8 * dromiciops + rnorm(n, sd = 0.5))
+
+m_habitat <- lm(dromiciops ~ novel, data = collider)
+m_removal <- lm(dromiciops ~ novel + removal, data = collider)
+
+coef(m_habitat)["novel"]
+coef(m_removal)["novel"]
+```
+
+The first model recovers the true effect (about −0.5). The second one doubles it, and plantations look much worse than they really are. Why? Among plants with the same fruit removal, those in plantations owe part of that removal to birds, so they must have *fewer* *Dromiciops* than plants in native forest. Including fruit removal creates a negative association between the habitat and *Dromiciops* that adds to the real one. Conditioning on a common effect creates an association between its causes.
+
+And now the bad news. Which model does AIC prefer?
+
+```{r collider-aic}
+AIC(m_habitat, m_removal)
+```
+
+The model with the collider is much better at **predicting** *Dromiciops* abundance (fruit removal contains a lot of information about it), and AIC prefers it. But its coefficient for habitat is twice the true effect. **AIC, $R^2$, and model averaging are tools for prediction**, and they cannot tell us which model estimates a causal effect correctly.
+
+> **Colliders also appear when we select data.** If we only study plants that produced fruits, and fruiting depends on both plant size and pollinator visits, we will find a negative relationship between size and visits even if there is none: among fruiting plants, a small plant probably fruited because it had many visits. Selecting by a collider is like including it in the model.
+
+## Not just bad luck
+
+One simulation could be a coincidence. Let's repeat each one 1,000 times and look at all the estimates:
+
+```{r three-replicates, fig.height=4}
+set.seed(2025)
+one_round <- function() {
+  f <- data.frame(age = rnorm(n)) |>
+    mutate(moss = 0.5 * age + rnorm(n, sd = 0.5), y = 0.8 * age + rnorm(n))
+  ch <- data.frame(x = rep(0:1, each = n / 2)) |>
+    mutate(cover = x + rnorm(n), y = 0.6 * cover + rnorm(n))
+  co <- data.frame(x = rep(0:1, each = n / 2)) |>
+    mutate(y = -0.5 * x + rnorm(n), removal = x + 0.8 * y + rnorm(n, sd = 0.5))
+  c(fork_without = coef(lm(y ~ moss, f))[[2]],
+    fork_with    = coef(lm(y ~ moss + age, f))[[2]],
+    chain_without = coef(lm(y ~ x, ch))[[2]],
+    chain_with    = coef(lm(y ~ x + cover, ch))[[2]],
+    collider_without = coef(lm(y ~ x, co))[[2]],
+    collider_with    = coef(lm(y ~ x + removal, co))[[2]])
+}
+
+estimates <- as.data.frame(t(replicate(1000, one_round()))) |>
+  pivot_longer(everything(), names_to = c("structure", "model"), names_sep = "_",
+               values_to = "estimate") |>
+  mutate(structure = factor(structure, levels = c("fork", "chain", "collider"),
+                            labels = c("Fork: moss on Dromiciops",
+                                       "Chain: exclusion on lizards",
+                                       "Collider: habitat on Dromiciops")),
+         model = ifelse(model == "with", "With the middle variable",
+                        "Without the middle variable"))
+
+truth <- data.frame(structure = factor(levels(estimates$structure),
+                                      levels = levels(estimates$structure)),
+                    value = c(0, 0.6, -0.5))
+
+ggplot(estimates, aes(estimate, fill = model)) +
+  geom_density(alpha = 0.6, color = NA) +
+  geom_vline(data = truth, aes(xintercept = value), linetype = "dashed") +
+  facet_wrap(~structure, scales = "free") +
+  scale_fill_manual(values = c("#A23B72", "#2E86AB"), name = NULL) +
+  labs(x = "Estimated effect", y = "Density",
+       title = "1,000 simulated studies of each structure",
+       subtitle = "Dashed line: true total effect") +
+  theme(legend.position = "bottom")
+```
+
+```{r three-summary}
+estimates |>
+  group_by(structure, model) |>
+  summarise(mean_estimate = round(mean(estimate), 2), .groups = "drop") |>
+  pivot_wider(names_from = model, values_from = mean_estimate) |>
+  mutate(true_effect = truth$value)
+```
+
+The mistakes are systematic: a larger sample size would give us the wrong answer with more precision.
+
+---
+
+# Which variables should I include?
+
+In a large DAG, we cannot check each structure by eye. The **backdoor criterion** (Pearl 2009) tells us which variables to include to estimate the total effect of an exposure $X$ on an outcome $Y$:
+
+1. Draw the DAG, including the unmeasured variables that you suspect are important.
+2. List all the paths between $X$ and $Y$.
+3. The paths that start with an arrow pointing **into** $X$ ($X \leftarrow \dots$) are **backdoor paths**. They are not causal, and they must be closed.
+4. A path is closed if it contains a collider that we did not include, or a non-collider (fork or chain) that we did include.
+5. Choose a set of variables that closes all the backdoor paths, without including descendants of $X$ (mediators, or effects of the outcome).
+
+Formally, if the set $Z$ closes all backdoor paths, the effect of *setting* $X$ to a value (written $do(X = x)$) can be calculated from observational data:
+
+$$
+P\big(Y \mid do(X = x)\big) = \sum_{z} P(Y \mid X = x, Z = z) \, P(Z = z)
+$$
+
+In words: we estimate the effect of $X$ within each value of $Z$ and then average over the values of $Z$. This is what a regression with $X$ and $Z$ does (if the model is correct).
+
+## An example with the mistletoe
+
+In lesson 23, the final SEM had this structure for recruitment (the habitat and crop size also affect seedlings directly):
+
+```{r dag-mistletoe2, fig.height=3}
+grViz("
+digraph recruitment2 {
+  graph [rankdir = LR]
+  node [shape = box, style = filled, fillcolor = '#FFF5E6', fontname = Helvetica]
+  flowers [label = 'Flowers']
+  novel [label = 'Novel habitat']
+  crop [label = 'Crop size']
+  dg [label = 'Dromiciops\nvisits', fillcolor = '#F2A541']
+  seed [label = 'Seedlings', fillcolor = '#D6E9F8']
+  flowers -> crop -> dg -> seed
+  novel -> dg
+  crop -> seed
+  novel -> seed
+}
+")
+```
+
+What is the effect of *Dromiciops* visits on seedlings? These are the paths between visits and seedlings:
+
+| Path | Type | How to close it |
+|---|---|---|
+| Visits → seedlings | Causal | Keep it open |
+| Visits ← crop → seedlings | Backdoor (fork) | Include crop size |
+| Visits ← habitat → seedlings | Backdoor (fork) | Include habitat |
+
+So we need **crop size and habitat**, and we do not need flowers (including them is not wrong, but it adds nothing). Let's compare with the real data:
+
+```{r mistletoe-data}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mistletoe$novel <- ifelse(mistletoe$s250clasif == "Novel", 1, 0)
+
+# Coefficient and 95% CI of one predictor, on the response scale (ratio)
+effect_of <- function(model, term) {
+  ci <- confint.default(model)[term, ]
+  round(exp(c(estimate = unname(coef(model)[term]), lower = ci[[1]], upper = ci[[2]])), 2)
+}
+
+m_visits_naive <- glm.nb(seedling ~ dg_visits, data = mistletoe)
+m_visits_adj   <- glm.nb(seedling ~ dg_visits + crop_size + novel, data = mistletoe)
+
+rbind(`Without adjustment` = effect_of(m_visits_naive, "dg_visits"),
+      `Adjusted for crop size and habitat` = effect_of(m_visits_adj, "dg_visits"))
+```
+
+Without adjustment, each visit multiplies seedlings by `r effect_of(m_visits_naive, "dg_visits")[["estimate"]]` (no effect at all). With the adjustment set, each visit multiplies seedlings by `r effect_of(m_visits_adj, "dg_visits")[["estimate"]]`, as in lesson 23.
+
+But be careful with the interpretation. Plants in both habitats received a similar number of visits (`r round(mean(mistletoe$dg_visits[mistletoe$novel == 0]), 1)` in native forest and `r round(mean(mistletoe$dg_visits[mistletoe$novel == 1]), 1)` in plantations, on average), so the habitat is not a classical confounder here. The estimate changes because seedlings are almost absent in plantations (`r sum(mistletoe$seedling[mistletoe$novel == 1])` seedlings in total), whatever the number of visits. When we mix both habitats, the plants of the plantation hide the effect of visits. A DAG tells us **which** variables to include, but not **how** they act: here, the effect of visits probably exists only where seeds can establish, which is a question for an interaction (lessons 6 and 9).
+
+## Total and direct effects
+
+Now, what is the effect of the habitat on seedlings? In the DAG, no arrow enters the habitat, so there are no backdoor paths. The **total effect** only needs the habitat. If we want the **direct effect** (not mediated by *Dromiciops*), we must include the visits, and then crop size too, because crop size is a common cause of visits and seedlings (including visits opens the path habitat → visits ← crop → seedlings, since visits is a collider on that path!).
+
+```{r habitat-effects}
+m_total  <- glm.nb(seedling ~ novel, data = mistletoe)
+m_direct <- glm.nb(seedling ~ novel + dg_visits + crop_size, data = mistletoe)
+
+rbind(`Total effect` = effect_of(m_total, "novel"),
+      `Direct effect (not through visits)` = effect_of(m_direct, "novel"))
+```
+
+Both estimates are similar, and their intervals overlap widely: almost all the effect of plantations on seedlings is **not** mediated by the disperser. Seeds arrive, but they do not become seedlings (the same conclusion of lesson 23 and of the brms lesson).
+
+> **The Table 2 fallacy.** In `m_direct`, the coefficient of the habitat is a direct effect, the one of visits is a total effect (adjusted for its confounders), and the one of crop size is neither (part of its effect is hidden because we included visits, a mediator of crop size). A model built for one causal question should be interpreted **only for that question**. Reporting all the coefficients of a model as if they were equivalent is so common in papers that it has a name: the "Table 2 fallacy" (Westreich & Greenland 2013).
+
+---
+
+# Testing a DAG with data
+
+A DAG is a hypothesis, and it can be tested. Each missing arrow implies that some variables should be **independent**, once we account for others. For example, our first DAG says that habitat affects seedlings *only* through visits. If this is true, seedlings and habitat should be independent once we include visits. The rule that finds all these implications is called **d-separation**, and it uses the same logic of open and closed paths of the previous section.
+
+These are the independences implied by our first DAG (with $\perp$ meaning "independent of", and $\mid$ meaning "given"). For each one, we fit a model and look at the $P$-value of the variable that should have no effect:
+
+```{r dsep-tests}
+# P-value of 'term' in a negative binomial GLM
+p_of <- function(formula, term) {
+  summary(glm.nb(formula, data = mistletoe))$coefficients[term, "Pr(>|z|)"]
+}
+
+claims <- data.frame(
+  claim = c("Crop size ⊥ habitat",
+            "Flowers ⊥ habitat",
+            "Visits ⊥ flowers | crop size",
+            "Seedlings ⊥ habitat | visits",
+            "Seedlings ⊥ crop size | visits",
+            "Seedlings ⊥ flowers | visits"),
+  P = c(p_of(crop_size ~ novel, "novel"),
+        p_of(flowers ~ novel, "novel"),
+        p_of(dg_visits ~ crop_size + flowers, "flowers"),
+        p_of(seedling ~ dg_visits + novel, "novel"),
+        p_of(seedling ~ dg_visits + crop_size, "crop_size"),
+        p_of(seedling ~ dg_visits + flowers, "flowers"))
+)
+claims$P <- round(claims$P, 3)
+claims
+```
+
+Two claims fail clearly: seedlings are **not** independent of the habitat or of crop size, even after accounting for *Dromiciops* visits. The DAG needs a direct arrow from the habitat to seedlings, and one from crop size to seedlings, which is exactly what we found in lesson 23. The claim about flowers is borderline, which is expected: flowers determine crop size, so a missing arrow from crop size to seedlings also leaves a trace in the flowers. This is what `piecewiseSEM` does: the **tests of directed separation** are these independence claims, and **Fisher's C** combines all their $P$-values into a single test of the whole DAG.
+
+> Notice the limits of this test. Some DAGs imply no independences at all (for example, when all the variables are connected), and different DAGs can imply the same independences. Data can reject a DAG, but they can never prove that it is the right one.
+
+---
+
+# Good and bad controls
+
+This table summarizes the most frequent situations (adapted from Cinelli et al. 2022). $X$ is the exposure, $Y$ the outcome, and $Z$ the variable that we are considering:
+
+| Role of Z | Diagram | Include Z? | Why |
+|---|---|---|---|
+| Confounder | X ← Z → Y | **Yes** | Closes a backdoor path |
+| Proxy of an unmeasured confounder | X ← U → Y, U → Z | Usually yes | Closes the path partially |
+| Cause of Y only | Z → Y | Yes (optional) | No bias, and it reduces the residual variance (more precision) |
+| Cause of X only | Z → X | No | No bias, but it reduces the precision |
+| Mediator | X → Z → Y | **No** (for the total effect) | Removes part of the effect (overcontrol) |
+| Collider | X → Z ← Y | **No** | Opens a non-causal path |
+| Descendant of the outcome | Y → Z | **No** | Acts like a partial collider, biasing the estimate |
+| Descendant of the exposure | X → Z | No | It does not help, and it may be a mediator or a collider |
+
+> **"Control for everything" is not a safe strategy.** Including a variable can remove bias or create it. A model with many covariates is not more rigorous, only more difficult to interpret.
+
+---
+
+# Experiments, unmeasured confounders, and honesty
+
+When we assign the treatment at random, **no arrow can enter the treatment**: nothing about the units decides which treatment they receive. All the backdoor paths disappear, including those through variables that we never measured. This is why experiments are so powerful (see the sampling design lesson), and why designs such as BACI, natural experiments, or before–after comparisons try to imitate them when we cannot randomize.
+
+In observational studies we always have to assume that there are no **unmeasured confounders**, and this assumption cannot be tested with the data. Some good practices:
+
+- **Draw the DAG before collecting the data.** Then you will know which confounders you need to measure (see the checklist of the sampling design lesson).
+- **Show your DAG in the paper**, so readers can see (and criticize) your assumptions.
+- **Use the language of your design.** If you could not close all backdoor paths, talk about associations, not effects.
+- **Think about the direction of the bias.** If an unmeasured confounder exists, would it make your effect bigger or smaller? Sometimes this is enough to support (or reject) a conclusion.
+
+---
+
+# From DAGs to SEM
+
+A DAG says *which* variables are connected. A structural equation model (lesson 23) adds *how*: an equation (with its own distribution) for each variable with arrows pointing into it. This is why lesson 23 starts with a diagram, tests the independences implied by it, and then estimates the paths. Everything we saw here applies to SEM:
+
+- The arrows of an SEM come from our knowledge, not from the data.
+- A good fit (Fisher's C with $P$ > 0.05) means that the DAG is **compatible** with the data, not that it is true.
+- Unmeasured confounders bias the paths of an SEM, just like they bias a regression.
+- Each path of an SEM is a direct effect, and indirect effects are the effects along chains.
+
+## Tools to work with DAGs
+
+For larger DAGs, finding the adjustment sets and the implied independences by hand is difficult. The R package `dagitty` (also available as a web application at [dagitty.net](https://www.dagitty.net)) does it for us. If you want to try it, install the package (`install.packages("dagitty")`) and run this code:
+
+```{r dagitty-example, eval=FALSE}
+library(dagitty)
+
+dag <- dagitty("dag {
+  flowers -> crop -> dg -> seed
+  novel -> dg
+  crop -> seed
+  novel -> seed
+}")
+
+adjustmentSets(dag, exposure = "dg", outcome = "seed")
+#> { crop, novel }
+
+adjustmentSets(dag, exposure = "novel", outcome = "seed", effect = "direct")
+#> { crop, dg }
+
+# Independences implied by our first DAG (without the two direct arrows)
+first_dag <- dagitty("dag { flowers -> crop -> dg -> seed; novel -> dg }")
+impliedConditionalIndependencies(first_dag)
+```
+
+---
+
+# Key ideas
+
+- Choosing the variables of a model is a causal decision, and it cannot be made by AIC or $R^2$.
+- Draw a DAG with what you know about the system. The missing arrows are your strongest assumptions.
+- Include confounders (forks), and do not include mediators (for total effects) or colliders.
+- Use the backdoor criterion to find which variables close all the non-causal paths.
+- A model built for one causal question should be interpreted only for that question.
+- Data can reject a DAG, but they cannot prove it. Randomization is the only way to remove confounders that we did not measure.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: Name the structure
+
+For each situation, draw the DAG and decide if the third variable is a confounder, a mediator, or a collider. Should you include it in the model?
+
+a) The effect of altitude on lizard body size, with temperature as a third variable.
+b) The effect of fire on bird richness, with distance to the nearest road as a third variable (roads increase fire frequency and they also affect birds).
+c) The relationship between plant size and hummingbird visits, studying only the plants that produced fruits (fruiting depends on both).
+
+## Exercise 2: Microclimate in the plantations
+
+The mistletoe data also include temperature (`temp`), humidity (`hum`), and luminosity (`lum`) around each plant. Plantations have a different microclimate than native forest. Draw a DAG with the habitat, the microclimate, and seedlings. Is microclimate a confounder or a mediator? Fit `glm.nb(seedling ~ novel)` and `glm.nb(seedling ~ novel + temp + hum + lum)`, and explain which question each model answers.
+
+## Exercise 3: M-bias
+
+Simulate this DAG: $U_1 \rightarrow X$, $U_1 \rightarrow Z$, $U_2 \rightarrow Z$, $U_2 \rightarrow Y$, and $X \rightarrow Y$ (with $U_1$ and $U_2$ unmeasured). Estimate the effect of $X$ on $Y$ with and without $Z$. Is $Z$ a confounder? (Hint: look at the arrows that point into $Z$.)
+
+## Exercise 4: Your own study
+
+Draw the DAG of the study that you designed in the sampling design lesson. Which variables do you need to measure to estimate the effect of your main factor? Which variables would be a mistake to include? Check your answers in [dagitty.net](https://www.dagitty.net).
+
+---
+
+# Recommended Readings
+
+- **Pearl, J. & Mackenzie, D.** (2018). *The Book of Why: The New Science of Cause and Effect*. Basic Books.
+- **McElreath, R.** (2020). *Statistical Rethinking: A Bayesian Course with Examples in R and Stan*. 2nd ed. CRC Press. Chapters 5 and 6.
+- **Shipley, B.** (2016). *Cause and Correlation in Biology: A User's Guide to Path Analysis, Structural Equations and Causal Inference with R*. 2nd ed. Cambridge University Press.
+- **Cinelli, C., Forney, A. & Pearl, J.** (2022). A crash course in good and bad controls. *Sociological Methods & Research*, 53, 1071-1104.
+- **Westreich, D. & Greenland, S.** (2013). The Table 2 fallacy: presenting and interpreting confounder and modifier coefficients. *American Journal of Epidemiology*, 177, 292-298.
+- **Arif, S. & MacNeil, M.A.** (2022). Predictive models aren't for causal inference. *Ecology Letters*, 25, 1741-1745.
+- **Laubach, Z.M., Murray, E.J., Hoke, K.L., Safran, R.J. & Perng, W.** (2021). A biologist's guide to model selection and causal inference. *Proceedings of the Royal Society B*, 288, 20202815.
+- **Pearl, J.** (2009). *Causality: Models, Reasoning, and Inference*. 2nd ed. Cambridge University Press.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
