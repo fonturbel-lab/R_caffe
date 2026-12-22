@@ -3463,14 +3463,17 @@ compare with the real data:</p>
 <p>Without adjustment, each visit multiplies seedlings by 1.01 (no
 effect at all). With the adjustment set, each visit multiplies seedlings
 by 1.73, as in lesson 23.</p>
-<p>But be careful with the interpretation. Plants in both habitats
-received a similar number of visits (1.2 in native forest and 1.1 in
-plantations, on average), so the habitat is not a classical confounder
-here. The estimate changes because seedlings are almost absent in
-plantations (6 seedlings in total), whatever the number of visits. When
-we mix both habitats, the plants of the plantation hide the effect of
-visits. A DAG tells us <strong>which</strong> variables to include, but
-not <strong>how</strong> they act: here, the effect of visits probably
+<p>But be careful with the interpretation. With the habitat classified
+at 250 m, plants received a similar number of visits in both habitats
+(1.2 in native forest and 1.1 in plantations, on average). The
+difference is more noticeable when the habitat is classified at 100 m
+(1.4 vs. 0.9 visits), but it is not significant either (<span class="math inline">\(P\)</span> = 0.33). So, in these data, the habitat
+is at most a weak confounder of the effect of visits. The estimate
+changes because seedlings are almost absent in plantations (6 seedlings
+in total), whatever the number of visits. When we mix both habitats, the
+plants of the plantation hide the effect of visits. A DAG tells us
+<strong>which</strong> variables to include, but not
+<strong>how</strong> they act: here, the effect of visits probably
 exists only where seeds can establish, which is a question for an
 interaction (lessons 6 and 9).</p>
 </div>
@@ -3606,7 +3609,7 @@ can never prove that it is the right one.</p>
 <h1><span class="header-section-number">6</span> Good and bad
 controls</h1>
 <p>This table summarizes the most frequent situations (adapted from
-Cinelli et al. 2022). <span class="math inline">\(X\)</span> is the
+Cinelli et al. 2024). <span class="math inline">\(X\)</span> is the
 exposure, <span class="math inline">\(Y\)</span> the outcome, and <span class="math inline">\(Z\)</span> the variable that we are
 considering:</p>
 <table>
@@ -3734,9 +3737,9 @@ effects along chains.</li>
 DAGs</h2>
 <p>For larger DAGs, finding the adjustment sets and the implied
 independences by hand is difficult. The R package <code>dagitty</code>
-(also available as a web application at <a href="https://www.dagitty.net">dagitty.net</a>) does it for us. If you
-want to try it, install the package
-(<code>install.packages(&quot;dagitty&quot;)</code>) and run this code:</p>
+(also available as a web application at <a href="https://www.dagitty.net">dagitty.net</a>) does it for us (install
+it once with <code>install.packages(&quot;dagitty&quot;)</code>). We give it the
+DAG, and ask for the variables needed to estimate an effect:</p>
 <div class="sourceCode" id="cb26"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb26-1"><a href="#cb26-1" tabindex="-1"></a><span class="fu">library</span>(dagitty)</span>
 <span id="cb26-2"><a href="#cb26-2" tabindex="-1"></a></span>
 <span id="cb26-3"><a href="#cb26-3" tabindex="-1"></a>dag <span class="ot">&lt;-</span> <span class="fu">dagitty</span>(<span class="st">&quot;dag {</span></span>
@@ -3746,15 +3749,26 @@ want to try it, install the package
 <span id="cb26-7"><a href="#cb26-7" tabindex="-1"></a><span class="st">  novel -&gt; seed</span></span>
 <span id="cb26-8"><a href="#cb26-8" tabindex="-1"></a><span class="st">}&quot;</span>)</span>
 <span id="cb26-9"><a href="#cb26-9" tabindex="-1"></a></span>
-<span id="cb26-10"><a href="#cb26-10" tabindex="-1"></a><span class="fu">adjustmentSets</span>(dag, <span class="at">exposure =</span> <span class="st">&quot;dg&quot;</span>, <span class="at">outcome =</span> <span class="st">&quot;seed&quot;</span>)</span>
-<span id="cb26-11"><a href="#cb26-11" tabindex="-1"></a><span class="co">#&gt; { crop, novel }</span></span>
-<span id="cb26-12"><a href="#cb26-12" tabindex="-1"></a></span>
-<span id="cb26-13"><a href="#cb26-13" tabindex="-1"></a><span class="fu">adjustmentSets</span>(dag, <span class="at">exposure =</span> <span class="st">&quot;novel&quot;</span>, <span class="at">outcome =</span> <span class="st">&quot;seed&quot;</span>, <span class="at">effect =</span> <span class="st">&quot;direct&quot;</span>)</span>
-<span id="cb26-14"><a href="#cb26-14" tabindex="-1"></a><span class="co">#&gt; { crop, dg }</span></span>
-<span id="cb26-15"><a href="#cb26-15" tabindex="-1"></a></span>
-<span id="cb26-16"><a href="#cb26-16" tabindex="-1"></a><span class="co"># Independences implied by our first DAG (without the two direct arrows)</span></span>
-<span id="cb26-17"><a href="#cb26-17" tabindex="-1"></a>first_dag <span class="ot">&lt;-</span> <span class="fu">dagitty</span>(<span class="st">&quot;dag { flowers -&gt; crop -&gt; dg -&gt; seed; novel -&gt; dg }&quot;</span>)</span>
-<span id="cb26-18"><a href="#cb26-18" tabindex="-1"></a><span class="fu">impliedConditionalIndependencies</span>(first_dag)</span></code></pre></div>
+<span id="cb26-10"><a href="#cb26-10" tabindex="-1"></a><span class="fu">adjustmentSets</span>(dag, <span class="at">exposure =</span> <span class="st">&quot;dg&quot;</span>, <span class="at">outcome =</span> <span class="st">&quot;seed&quot;</span>)</span></code></pre></div>
+<pre><code>#&gt; { crop, novel }</code></pre>
+<div class="sourceCode" id="cb28"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb28-1"><a href="#cb28-1" tabindex="-1"></a><span class="fu">adjustmentSets</span>(dag, <span class="at">exposure =</span> <span class="st">&quot;novel&quot;</span>, <span class="at">outcome =</span> <span class="st">&quot;seed&quot;</span>, <span class="at">effect =</span> <span class="st">&quot;direct&quot;</span>)</span></code></pre></div>
+<pre><code>#&gt; { crop, dg }</code></pre>
+<div class="sourceCode" id="cb30"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb30-1"><a href="#cb30-1" tabindex="-1"></a><span class="co"># Independences implied by our first DAG (without the two direct arrows)</span></span>
+<span id="cb30-2"><a href="#cb30-2" tabindex="-1"></a>first_dag <span class="ot">&lt;-</span> <span class="fu">dagitty</span>(<span class="st">&quot;dag { flowers -&gt; crop -&gt; dg -&gt; seed; novel -&gt; dg }&quot;</span>)</span>
+<span id="cb30-3"><a href="#cb30-3" tabindex="-1"></a><span class="fu">impliedConditionalIndependencies</span>(first_dag)</span></code></pre></div>
+<pre><code>#&gt; crop _||_ novl
+#&gt; crop _||_ seed | dg
+#&gt; dg _||_ flwr | crop
+#&gt; flwr _||_ novl
+#&gt; flwr _||_ seed | dg
+#&gt; flwr _||_ seed | crop
+#&gt; novl _||_ seed | dg</code></pre>
+<p>The answers are the same that we found by hand: crop size and habitat
+for the effect of visits, crop size and visits for the direct effect of
+the habitat, and the independences that we tested in the previous
+section (<code>_||_</code> means “independent of”). The last claim,
+<code>flwr _||_ seed | crop</code>, is another version of the claim
+about flowers that we already tested.</p>
 <hr />
 </div>
 </div>
@@ -3838,16 +3852,16 @@ Chapters 5 and 6.</li>
 <li><strong>Shipley, B.</strong> (2016). <em>Cause and Correlation in
 Biology: A User’s Guide to Path Analysis, Structural Equations and
 Causal Inference with R</em>. 2nd ed. Cambridge University Press.</li>
-<li><strong>Cinelli, C., Forney, A. &amp; Pearl, J.</strong> (2022). A
+<li><strong>Cinelli, C., Forney, A. &amp; Pearl, J.</strong> (2024). A
 crash course in good and bad controls. <em>Sociological Methods &amp;
-Research</em>, 53, 1071-1104.</li>
+Research</em>, 53, 1071-1104. <a href="https://doi.org/10.1177/00491241221099552" class="uri">https://doi.org/10.1177/00491241221099552</a></li>
 <li><strong>Westreich, D. &amp; Greenland, S.</strong> (2013). The Table
 2 fallacy: presenting and interpreting confounder and modifier
 coefficients. <em>American Journal of Epidemiology</em>, 177,
 292-298.</li>
 <li><strong>Arif, S. &amp; MacNeil, M.A.</strong> (2022). Predictive
 models aren’t for causal inference. <em>Ecology Letters</em>, 25,
-1741-1745.</li>
+1741-1745. <a href="https://doi.org/10.1111/ele.14033" class="uri">https://doi.org/10.1111/ele.14033</a></li>
 <li><strong>Laubach, Z.M., Murray, E.J., Hoke, K.L., Safran, R.J. &amp;
 Perng, W.</strong> (2021). A biologist’s guide to model selection and
 causal inference. <em>Proceedings of the Royal Society B</em>, 288,
@@ -3856,7 +3870,7 @@ causal inference. <em>Proceedings of the Royal Society B</em>, 288,
 and Inference</em>. 2nd ed. Cambridge University Press.</li>
 </ul>
 <hr />
-<div class="sourceCode" id="cb27"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb27-1"><a href="#cb27-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
+<div class="sourceCode" id="cb32"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
 <pre><code>#&gt; R version 4.5.1 (2025-06-13)
 #&gt; Platform: aarch64-apple-darwin20
 #&gt; Running under: macOS 27.3
@@ -3875,22 +3889,23 @@ and Inference</em>. 2nd ed. Cambridge University Press.</li>
 #&gt; [1] stats     graphics  grDevices utils     datasets  methods   base     
 #&gt; 
 #&gt; other attached packages:
-#&gt; [1] DiagrammeR_1.0.12 MASS_7.3-66       patchwork_1.3.2   tidyr_1.3.2      
-#&gt; [5] dplyr_1.2.1       ggplot2_4.0.5    
+#&gt; [1] dagitty_0.3-4     DiagrammeR_1.0.12 MASS_7.3-66       patchwork_1.3.2  
+#&gt; [5] tidyr_1.3.2       dplyr_1.2.1       ggplot2_4.0.5    
 #&gt; 
 #&gt; loaded via a namespace (and not attached):
 #&gt;  [1] Matrix_1.7-6       gtable_0.3.6       jsonlite_2.0.0     compiler_4.5.1    
-#&gt;  [5] tidyselect_1.2.1   jquerylib_0.1.4    splines_4.5.1      scales_1.4.0      
-#&gt;  [9] yaml_2.3.12        fastmap_1.2.0      lattice_0.23-1     R6_2.6.1          
-#&gt; [13] labeling_0.4.3     generics_0.1.4     knitr_1.52         visNetwork_2.1.4  
-#&gt; [17] htmlwidgets_1.6.4  tibble_3.3.1       bslib_0.12.0       pillar_1.11.1     
-#&gt; [21] RColorBrewer_1.1-3 rlang_1.3.0        cachem_1.1.0       xfun_0.63         
-#&gt; [25] sass_0.5.0         S7_1.0.1           otel_0.3.0         cli_3.6.6         
-#&gt; [29] mgcv_1.9-5         withr_3.0.3        magrittr_2.0.5     digest_0.6.39     
-#&gt; [33] grid_4.5.1         rstudioapi_0.19.0  nlme_3.1-172       lifecycle_1.0.5   
-#&gt; [37] vctrs_0.7.3        evaluate_1.0.5     glue_1.8.1         farver_2.1.2      
-#&gt; [41] rmarkdown_2.32     purrr_1.2.2        tools_4.5.1        pkgconfig_2.0.3   
-#&gt; [45] htmltools_0.5.9</code></pre>
+#&gt;  [5] Rcpp_1.1.2         tidyselect_1.2.1   jquerylib_0.1.4    splines_4.5.1     
+#&gt;  [9] scales_1.4.0       boot_1.3-32        yaml_2.3.12        fastmap_1.2.0     
+#&gt; [13] lattice_0.23-1     R6_2.6.1           labeling_0.4.3     generics_0.1.4    
+#&gt; [17] curl_8.2.0         knitr_1.52         visNetwork_2.1.4   htmlwidgets_1.6.4 
+#&gt; [21] tibble_3.3.1       bslib_0.12.0       pillar_1.11.1      RColorBrewer_1.1-3
+#&gt; [25] rlang_1.3.0        V8_8.3.0           cachem_1.1.0       xfun_0.63         
+#&gt; [29] sass_0.5.0         S7_1.0.1           otel_0.3.0         cli_3.6.6         
+#&gt; [33] mgcv_1.9-5         withr_3.0.3        magrittr_2.0.5     digest_0.6.39     
+#&gt; [37] grid_4.5.1         rstudioapi_0.19.0  nlme_3.1-172       lifecycle_1.0.5   
+#&gt; [41] vctrs_0.7.3        evaluate_1.0.5     glue_1.8.1         farver_2.1.2      
+#&gt; [45] rmarkdown_2.32     purrr_1.2.2        tools_4.5.1        pkgconfig_2.0.3   
+#&gt; [49] htmltools_0.5.9</code></pre>
 </div>
 
 
