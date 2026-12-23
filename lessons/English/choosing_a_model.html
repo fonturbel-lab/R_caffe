@@ -3247,37 +3247,38 @@ same model. Let’s check it with the data of lesson 3:</p>
 <span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a>                <span class="fu">paste</span>(<span class="st">&quot;F =&quot;</span>, <span class="fu">round</span>(anova1<span class="sc">$</span><span class="st">`</span><span class="at">F value</span><span class="st">`</span>[<span class="dv">1</span>], <span class="dv">3</span>)),</span>
 <span id="cb9-12"><a href="#cb9-12" tabindex="-1"></a>                <span class="fu">paste</span>(<span class="st">&quot;t =&quot;</span>, <span class="fu">round</span>(linear[<span class="dv">2</span>, <span class="st">&quot;t value&quot;</span>], <span class="dv">3</span>)),</span>
 <span id="cb9-13"><a href="#cb9-13" tabindex="-1"></a>                <span class="fu">paste</span>(<span class="st">&quot;t =&quot;</span>, <span class="fu">round</span>(gauss[<span class="dv">2</span>, <span class="st">&quot;t value&quot;</span>], <span class="dv">3</span>))),</span>
-<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a>  <span class="at">P =</span> <span class="fu">signif</span>(<span class="fu">c</span>(t_test<span class="sc">$</span>p.value, anova1<span class="sc">$</span><span class="st">`</span><span class="at">Pr(&gt;F)</span><span class="st">`</span>[<span class="dv">1</span>], linear[<span class="dv">2</span>, <span class="dv">4</span>], gauss[<span class="dv">2</span>, <span class="dv">4</span>]), <span class="dv">3</span>)</span>
-<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a>)</span></code></pre></div>
+<span id="cb9-14"><a href="#cb9-14" tabindex="-1"></a>  <span class="at">P =</span> <span class="fu">format</span>(<span class="fu">c</span>(t_test<span class="sc">$</span>p.value, anova1<span class="sc">$</span><span class="st">`</span><span class="at">Pr(&gt;F)</span><span class="st">`</span>[<span class="dv">1</span>], linear[<span class="dv">2</span>, <span class="dv">4</span>], gauss[<span class="dv">2</span>, <span class="dv">4</span>]),</span>
+<span id="cb9-15"><a href="#cb9-15" tabindex="-1"></a>             <span class="at">digits =</span> <span class="dv">3</span>, <span class="at">scientific =</span> <span class="cn">TRUE</span>)</span>
+<span id="cb9-16"><a href="#cb9-16" tabindex="-1"></a>)</span></code></pre></div>
 <div class="kable-table">
 <table>
 <thead>
 <tr class="header">
 <th align="left">method</th>
 <th align="left">statistic</th>
-<th align="right">P</th>
+<th align="left">P</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td align="left">t.test()</td>
 <td align="left">t = -7.623</td>
-<td align="right">0</td>
+<td align="left">1.6e-11</td>
 </tr>
 <tr class="even">
 <td align="left">aov()</td>
 <td align="left">F = 58.108</td>
-<td align="right">0</td>
+<td align="left">1.6e-11</td>
 </tr>
 <tr class="odd">
 <td align="left">lm()</td>
 <td align="left">t = 7.623</td>
-<td align="right">0</td>
+<td align="left">1.6e-11</td>
 </tr>
 <tr class="even">
 <td align="left">glm(family = gaussian)</td>
 <td align="left">t = 7.623</td>
-<td align="right">0</td>
+<td align="left">1.6e-11</td>
 </tr>
 </tbody>
 </table>
@@ -3710,8 +3711,7 @@ conducting and presenting results of regression-type analyses.
 mixed models: a practical guide for ecology and evolution. <em>Trends in
 Ecology &amp; Evolution</em>, 24, 127-135.</li>
 <li><strong>O’Hara, R.B. &amp; Kotze, D.J.</strong> (2010). Do not
-log-transform count data. <em>Methods in Ecology and Evolution</em>, 1,
-118-122.</li>
+log-transform count data. <em>Nature Precedings</em>. <a href="https://doi.org/10.1038/npre.2010.4136.1" class="uri">https://doi.org/10.1038/npre.2010.4136.1</a></li>
 <li><strong>Warton, D.I. &amp; Hui, F.K.C.</strong> (2011). The arcsine
 is asinine: the analysis of proportions in ecology. <em>Ecology</em>,
 92, 3-10.</li>
