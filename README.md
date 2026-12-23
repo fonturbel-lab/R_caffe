@@ -80,6 +80,8 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - Causal Thinking: DAGs, Confounders, and Colliders (`lessons/English/`)
 
+- How to Choose a Model: A Map of the Course (`lessons/English/`)
+
 - Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
 
 
