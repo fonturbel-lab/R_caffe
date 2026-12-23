@@ -1,0 +1,471 @@
+---
+title: "How to Choose a Model: A Map of the Course"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(MASS)        # negative binomial GLMs
+library(pscl)        # zero-inflated models (lesson 12)
+library(DHARMa)      # residuals for GLMs
+library(DiagrammeR)  # to draw diagrams
+
+# MASS also has a select() function, so we keep the one from dplyr
+select <- dplyr::select
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# So many models...
+
+By now, you have learned more than twenty ways to analyze data: *t*-tests, several ANOVA designs, regressions, GLMs, GAMs, mixed models, ordinations, time series, Bayesian models, SEM... and a common feeling at this point is "I know how to fit them, but I do not know which one to use".
+
+The good news is that most of these methods are **variations of the same idea**, and the choice depends on a few questions about our study. This lesson organizes the course as a map. It does not replace the numbered lessons: it tells you which one to read.
+
+The choice depends on four questions, in this order:
+
+1. **What is my question?** Compare groups, relate variables, predict, explain a causal network, describe a community, or combine studies.
+2. **What kind of response variable do I have?** This decides the distribution.
+3. **Which predictors do I have, and what shape do their effects have?** This decides the type of model (linear or not).
+4. **Are my observations independent?** If not, this decides the extensions (random effects, correlation structures, spatial terms).
+
+> Notice what is **not** on the list: "which test gives me a significant result". The model is chosen from the design and the data, **before** looking at the results (see the hypothesis testing lesson).
+
+---
+
+# Question 1: What is my question?
+
+The first decision separates the big branches of the course:
+
+```{r tree-question, fig.height=6}
+grViz("
+digraph question {
+  graph [rankdir = LR, nodesep = 0.25, ranksep = 0.4]
+  node [shape = box, style = 'rounded,filled', fillcolor = '#EAF3F7', fontname = Helvetica, fontsize = 12]
+  edge [color = grey40, fontname = Helvetica, fontsize = 10]
+  start [label = 'What is my\nquestion?', fillcolor = '#F2A541', fontsize = 14]
+
+  one [label = 'How does ONE response\ndepend on predictors?', fillcolor = '#FFF5E6']
+  many [label = 'How do SEVERAL\nresponses behave together?', fillcolor = '#FFF5E6']
+  when [label = 'WHEN does\nsomething happen?', fillcolor = '#FFF5E6']
+  synth [label = 'What do MANY\nstudies say?', fillcolor = '#FFF5E6']
+
+  start -> {one many when synth}
+
+  one -> l03 [label = '  2 groups']
+  one -> l04 [label = '  several groups\n  or factors']
+  one -> l08 [label = '  continuous\n  predictors']
+  one -> l11 [label = '  any response type\n  (counts, 0/1, ...)']
+  l03 [label = 't-test (03)']
+  l04 [label = 'ANOVA designs (04-06)']
+  l08 [label = 'Regression (08-10)']
+  l11 [label = 'GLM and relatives\n(11-15, 22)']
+
+  many -> l07 [label = '  a few continuous\n  responses']
+  many -> l16 [label = '  species\n  composition']
+  many -> l18 [label = '  diversity']
+  many -> l23 [label = '  a causal\n  network']
+  l07 [label = 'MANOVA (07)']
+  l16 [label = 'ANOSIM, mvabund,\nPCA, nMDS (16-17)']
+  l18 [label = 'Biodiversity (18)']
+  l23 [label = 'SEM (23)']
+
+  when -> l19 [label = '  over the years']
+  when -> l20 [label = '  over the day\n  or the year cycle']
+  l19 [label = 'Time series (19)']
+  l20 [label = 'Circular statistics (20)']
+
+  synth -> l21
+  l21 [label = 'Meta-analysis (21)']
+}
+")
+```
+
+Most questions in ecology belong to the first branch: one response, which depends on one or more predictors. The rest of this lesson is about that branch, because it is the one with more options (and more confusion).
+
+Two more questions cut across all the branches:
+
+- **Do I want to predict or to explain?** To predict, any variable that improves the predictions is welcome, and AIC, model averaging, or regression trees are the right tools (lesson 10). To estimate a causal effect, the variables must be chosen with a causal diagram (see the causal thinking lesson).
+- **Frequentist or Bayesian?** Almost every model of this course can be fitted in both ways. The Bayesian version (lesson 22 and its sequel) is especially useful with complex models, small samples, or when we want direct probabilities about the effects.
+
+---
+
+# Question 2: What kind of response do I have?
+
+The type of response variable decides the **distribution** of the model. Let's look at six responses from the datasets of this course:
+
+```{r responses-data}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mistletoe$novel <- ifelse(mistletoe$s250clasif == "Novel", 1, 0)
+enzymes <- read.csv("../../data/08_enzactivity.csv")
+lizards <- read.table("../../data/06-ancova.txt", header = TRUE)
+activity <- read.table("../../data/20_activity.txt", header = TRUE)
+```
+
+```{r responses-plot, fig.width=10, fig.height=6}
+panel <- function(data, x, title, subtitle, binwidth, fill = "#2E86AB") {
+  ggplot(data, aes({{ x }})) +
+    geom_histogram(binwidth = binwidth, fill = fill, color = "white", boundary = 0) +
+    labs(title = title, subtitle = subtitle, x = NULL, y = NULL) +
+    theme(plot.title = element_text(size = 12), plot.subtitle = element_text(size = 10))
+}
+
+panel(enzymes, enzactiv, "Enzyme activity (08)", "Continuous: Gaussian", 0.5) +
+panel(lizards, Fecund, "Fecundity (06)", "Positive, skewed: Gamma", 250) +
+panel(mistletoe, seedling, "Seedlings (11)", "Counts, many zeros: negative binomial", 2,
+      fill = "#A23B72") +
+panel(mistletoe, removal, "Fruit removal (11)", "Successes out of n fruits: binomial", 0.1,
+      fill = "#A23B72") +
+panel(mistletoe, fruit_set, "Fruit set (11)", "Continuous proportion: beta", 0.05,
+      fill = "#F2A541") +
+panel(activity, Time_2 * 24, "Activity time (20)", "Hour of the day: circular", 1,
+      fill = "#F2A541") +
+  plot_layout(ncol = 3)
+```
+
+This table summarizes the most common response types:
+
+| Response | Examples | Distribution | R function | Lesson |
+|---|---|---|---|---|
+| Continuous, symmetric | Enzyme activity, body length | Gaussian | `lm()`, `aov()` | 03-10 |
+| Continuous, positive and skewed | Fecundity, biomass, time | Gamma (log link) | `glm(family = Gamma(link = "log"))` | 11 |
+| Counts | Visits, seedlings, individuals | Poisson, negative binomial | `glm(family = poisson)`, `glm.nb()` | 11, 12 |
+| Counts with too many zeros | Seedlings, rare species | Zero-inflated or hurdle | `zeroinfl()`, `hurdle()` | 12 |
+| Binary (0/1) | Presence, survival, germination | Binomial (Bernoulli) | `glm(family = binomial)` | 11 |
+| Successes out of *n* trials | Fruits removed, seeds germinated | Binomial with weights | `glm(cbind(yes, no) ~ ..., family = binomial)` | 11, 14, 23 |
+| Continuous proportion (0-1) | Cover, fruit set | Beta | `betareg()`, `brm(family = Beta())` | brms lesson |
+| Ordered categories | Damage classes | Cumulative (ordinal) | `clm()`, `brm(family = cumulative())` | brms lesson |
+| Angles, hours, dates | Activity time, flowering date | von Mises (circular) | `circular` package | 20 |
+| Several species at once | Community matrix | Multivariate | `manyglm()`, `adonis2()` | 16, 17 |
+
+> **Do not transform, choose the right distribution.** Log-transforming counts or arcsine-transforming proportions was common practice when GLMs were difficult to fit. Today it is not necessary, and it usually gives worse results (O'Hara & Kotze 2010; Warton & Hui 2011). Also, the transformed model answers questions about the mean of log(*y*), not about the mean of *y*.
+
+## Normality is about the residuals, not the response
+
+A very common mistake is to check the normality of the response variable before choosing a model. The assumption of a Gaussian model is that the **residuals** are normally distributed, not the raw data. Let's simulate (with simulated data) plant height in three treatments:
+
+```{r residuals-sim}
+heights <- data.frame(treatment = rep(c("Control", "Fertilizer", "Fertilizer + water"),
+                                      each = 40)) |>
+  mutate(height = c(20, 35, 50)[as.integer(factor(treatment))] + rnorm(120, sd = 4))
+
+m_height <- lm(height ~ treatment, data = heights)
+
+c(raw_response = shapiro.test(heights$height)$p.value,
+  residuals = shapiro.test(residuals(m_height))$p.value)
+```
+
+```{r residuals-plot, fig.height=3.5}
+p1 <- ggplot(heights, aes(height)) +
+  geom_histogram(binwidth = 2, fill = "#A23B72", color = "white") +
+  labs(x = "Plant height (cm)", y = "Count", title = "Raw response")
+p2 <- ggplot(data.frame(res = residuals(m_height)), aes(res)) +
+  geom_histogram(binwidth = 2, fill = "#2E86AB", color = "white") +
+  labs(x = "Residual (cm)", y = "Count", title = "Residuals of the model")
+p1 + p2 + plot_annotation(subtitle = "Simulated data")
+```
+
+The raw response has three peaks (one per treatment) and fails the normality test, but the residuals are perfectly normal, and the Gaussian model is correct. Choose the distribution from the **nature** of the response (is it a count? a proportion?), and check the assumptions with the residuals **after** fitting the model.
+
+---
+
+# Question 3: Which predictors, and what shape?
+
+All the models of this course belong to the same family. A model with a categorical predictor (ANOVA) and a model with a continuous predictor (regression) are both **linear models**, and a GLM is a linear model with another distribution and a link function. This is how the main models of the course are related:
+
+```{r tree-family, fig.height=4.5}
+grViz("
+digraph family {
+  graph [rankdir = LR, nodesep = 0.3, ranksep = 0.5]
+  node [shape = box, style = 'rounded,filled', fillcolor = '#EAF3F7', fontname = Helvetica, fontsize = 12]
+  edge [color = grey40, fontname = Helvetica, fontsize = 10]
+  ttest [label = 't-test (03)']
+  anova [label = 'ANOVA, ANCOVA\n(04-06)']
+  reg [label = 'Linear regression\n(08-09)']
+  lm [label = 'Linear model\nlm()', fillcolor = '#F2A541']
+  glm [label = 'GLM (11)\nglm()', fillcolor = '#FFF5E6']
+  gam [label = 'GAM (13)\ngam()', fillcolor = '#FFF5E6']
+  glmm [label = 'GLMM (14)\nglmer(), glmmTMB()', fillcolor = '#FFF5E6']
+  gamm [label = 'GAMM (14)\ngam() + random', fillcolor = '#FFF5E6']
+  spat [label = 'Spatial models (15)', fillcolor = '#FFF5E6']
+  bayes [label = 'Bayesian versions\nbrm() (22)', fillcolor = '#D6E9F8']
+  {ttest anova reg} -> lm
+  lm -> glm [label = 'other\ndistributions']
+  glm -> gam [label = 'curved\neffects']
+  glm -> glmm [label = 'grouped\ndata']
+  gam -> gamm
+  glmm -> gamm
+  {glmm gam} -> spat [label = 'space']
+  gamm -> bayes [label = 'all of them']
+}
+")
+```
+
+## One model, many names
+
+The *t*-test, the ANOVA, and the linear regression are the same model. Let's check it with the data of lesson 3:
+
+```{r equivalence}
+plants <- read.csv("../../data/03_waterpl.csv", sep = ";")
+
+t_test <- t.test(height ~ treatment, data = plants, var.equal = TRUE)
+anova1 <- summary(aov(height ~ treatment, data = plants))[[1]]
+linear <- summary(lm(height ~ treatment, data = plants))$coefficients
+gauss  <- summary(glm(height ~ treatment, family = gaussian, data = plants))$coefficients
+
+data.frame(
+  method = c("t.test()", "aov()", "lm()", "glm(family = gaussian)"),
+  statistic = c(paste("t =", round(t_test$statistic, 3)),
+                paste("F =", round(anova1$`F value`[1], 3)),
+                paste("t =", round(linear[2, "t value"], 3)),
+                paste("t =", round(gauss[2, "t value"], 3))),
+  P = signif(c(t_test$p.value, anova1$`Pr(>F)`[1], linear[2, 4], gauss[2, 4]), 3)
+)
+```
+
+The four $P$-values are identical, and $F = t^2$. The sign of $t$ changes only because `t.test()` calculates A − B and `lm()` calculates B − A. So we do not need to memorize a list of tests: we need to understand the linear model and its extensions.
+
+## The shape of the effects
+
+- **Categorical predictors** (treatments, habitats) are included as factors. With several factors, think about interactions (lessons 4-6).
+- **Continuous predictors** are assumed to have a straight-line effect on the scale of the link function. Plot the data first: if the relationship is curved (for example, along a gradient of temperature or season), a **GAM** (lesson 13) lets the data decide the shape.
+- **Many correlated predictors** create problems of collinearity (lesson 9). Choose the predictors with your question (prediction or explanation), not by trying all the combinations.
+
+---
+
+# Question 4: Are my observations independent?
+
+All the models of the course assume that observations are independent, unless we tell the model otherwise. This is the question that students forget more often, and the one with the most serious consequences (see pseudoreplication in the sampling design lesson): ignoring the dependence makes the standard errors too small and the $P$-values too optimistic.
+
+| Structure of the data | Example | Solution | Lesson |
+|---|---|---|---|
+| Groups (blocks, sites, individuals) | Several plants per site | Random effects | 5, 6, 14 |
+| Repeated measures of the same unit | The same nest every week | Random effects, GEE | 6, 12, 14 |
+| Nested groups | Plants within sites within regions | Nested random effects `(1 | region/site)` | 14 |
+| Points close in space | Plots along a transect | Spatial terms or correlation structures | 15 |
+| Measures close in time | Monthly counts | Time series, temporal autocorrelation | 19 |
+| Related species | Traits of 50 bird species | Phylogenetic models | brms lesson |
+| Studies with different precision | Published effect sizes | Meta-analysis (weights) | 21 |
+
+> **The unit of replication decides.** Before choosing a model, ask: to which unit was the treatment applied, or at which level does the predictor vary? If habitat varies among sites, and we measured 10 plants per site, we have as many replicates of habitat as sites, not as plants. A mixed model with a random effect of site handles this correctly.
+
+---
+
+# A worked example: mistletoe seedlings
+
+Let's follow the four questions with a real example. We want to know whether the number of mistletoe seedlings around each plant depends on the habitat and on the visits of *Dromiciops gliroides* (data of lessons 11 and 23).
+
+1. **Question:** one response, explained by two predictors.
+2. **Response:** counts (seedlings), with many zeros. A Poisson GLM is the starting point.
+3. **Predictors:** one categorical (habitat) and one continuous (visits).
+4. **Independence:** one value per plant. Plants were sampled in several sites, which we will ignore here to keep the example simple (in a real analysis, think about a random effect of site!).
+
+Let's compare three candidate distributions for counts. We are not looking for the model with the "best" $P$-values, but for the one that describes the data correctly. Two useful checks for counts are the **dispersion** (the variance relative to the mean expected by the model; it should be close to 1) and the **number of zeros** expected by the model:
+
+```{r seedlings-models}
+m_pois <- glm(seedling ~ novel + dg_visits, family = poisson, data = mistletoe)
+m_nb   <- glm.nb(seedling ~ novel + dg_visits, data = mistletoe)
+m_zinb <- zeroinfl(seedling ~ novel + dg_visits | 1, dist = "negbin", data = mistletoe)
+
+# Expected number of plants with zero seedlings under each model
+zeros <- c(sum(dpois(0, fitted(m_pois))),
+           sum(dnbinom(0, size = m_nb$theta, mu = fitted(m_nb))),
+           sum(predict(m_zinb, type = "prob")[, 1]))
+
+data.frame(
+  model = c("Poisson", "Negative binomial", "Zero-inflated negative binomial"),
+  dispersion = round(c(sum(residuals(m_pois, type = "pearson")^2) / df.residual(m_pois),
+                       sum(residuals(m_nb, type = "pearson")^2) / df.residual(m_nb),
+                       sum(residuals(m_zinb, type = "pearson")^2) / df.residual(m_zinb)), 2),
+  expected_zeros = round(zeros, 1),
+  observed_zeros = sum(mistletoe$seedling == 0),
+  AIC = round(c(AIC(m_pois), AIC(m_nb), AIC(m_zinb)), 1)
+)
+```
+
+The Poisson model fails both checks: its dispersion is far above 1, and it expects far fewer zeros than the `r sum(mistletoe$seedling == 0)` that we observed. The negative binomial model predicts the zeros correctly, and its AIC is much lower. Its dispersion is now below 1, but this simple statistic is not reliable for negative binomial models with so many zeros (the DHARMa tests below are a better check). The zero-inflated model predicts the same number of zeros, and its AIC is almost identical (a difference smaller than 2 AIC units means that both models are equally supported). With no gain, the simpler negative binomial model is our choice.
+
+Finally, we check the residuals of the chosen model. For GLMs, the usual residuals are difficult to interpret, but the `DHARMa` package simulates **scaled residuals** that should be uniform if the model is correct, whatever the distribution:
+
+```{r seedlings-dharma, fig.height=4.5}
+plot(simulateResiduals(m_nb))
+```
+
+The left panel compares the residuals with the expected uniform distribution (the points should follow the line), and it reports tests of uniformity, dispersion, and outliers: all fine. But the right panel, which shows the residuals against the predicted values, is red: `DHARMa` detected a **pattern**. The distribution is right, but something is missing in the model.
+
+A pattern in the residuals often means a missing predictor or a wrong shape of an effect. In lesson 23 (and in the causal thinking lesson) we found that seedlings also depend on crop size: plants with more fruits produce more seeds. Let's add it and check again:
+
+```{r seedlings-dharma2, fig.height=4.5}
+m_nb2 <- glm.nb(seedling ~ novel + dg_visits + crop_size, data = mistletoe)
+plot(simulateResiduals(m_nb2))
+```
+
+Now the pattern is gone. `DHARMa` can also test whether there are more zeros than expected:
+
+```{r seedlings-zeros}
+testZeroInflation(simulateResiduals(m_nb2), plot = FALSE)$p.value
+```
+
+No problems were detected. These checks do not prove that the model is right, but they reveal the most common problems, and here they told us something about the biology of the system. Notice the order of the decisions: first the distribution (from the nature of the response), then the predictors (from our question and our knowledge of the system), and finally the residuals, to see if we missed something.
+
+---
+
+# The decision tree for one response
+
+This tree puts together questions 2 to 4 for the most common case: one response explained by one or more predictors.
+
+```{r tree-one, fig.height=7}
+grViz("
+digraph one {
+  graph [rankdir = TB, nodesep = 0.25, ranksep = 0.35]
+  node [shape = box, style = 'rounded,filled', fillcolor = '#EAF3F7', fontname = Helvetica, fontsize = 12]
+  edge [color = grey40, fontname = Helvetica, fontsize = 10]
+
+  resp [label = 'What kind of response?', fillcolor = '#F2A541', fontsize = 14]
+  cont [label = 'Continuous', fillcolor = '#FFF5E6']
+  count [label = 'Counts', fillcolor = '#FFF5E6']
+  bin [label = '0/1 or successes\nout of n', fillcolor = '#FFF5E6']
+  prop [label = 'Continuous\nproportion', fillcolor = '#FFF5E6']
+  ord [label = 'Ordered\ncategories', fillcolor = '#FFF5E6']
+
+  resp -> {cont count bin prop ord}
+
+  gauss [label = 'Gaussian\n(lm, ANOVA)']
+  gamma [label = 'Gamma\n(log link)']
+  pois [label = 'Poisson']
+  nb [label = 'Negative\nbinomial']
+  zi [label = 'Zero-inflated\nor hurdle']
+  binom [label = 'Binomial']
+  beta [label = 'Beta']
+  cumul [label = 'Cumulative\n(ordinal)']
+
+  cont -> gauss [label = 'symmetric\nresiduals']
+  cont -> gamma [label = 'positive,\nskewed']
+  count -> pois [label = 'dispersion\nnear 1']
+  count -> nb [label = 'over-\ndispersed']
+  nb -> zi [label = 'still too\nmany zeros']
+  bin -> binom
+  prop -> beta
+  ord -> cumul
+
+  shape [label = 'Straight-line effects?\nNo: GAM (13)', fillcolor = '#D6E9F8']
+  indep [label = 'Independent observations?\nNo: random effects (14), GEE (12),\nspatial (15), temporal (19) structures', fillcolor = '#D6E9F8']
+  check [label = 'Check the residuals\n(DHARMa, plots)', fillcolor = '#D6E9F8']
+
+  {gauss gamma pois nb zi binom beta cumul} -> shape
+  shape -> indep -> check
+}
+")
+```
+
+---
+
+# Common mistakes
+
+| Mistake | Why it is a problem | Better |
+|---|---|---|
+| Choosing the test that gives a significant result | Inflates false positives (*P*-hacking) | Choose the model before looking at the results |
+| Testing the normality of the raw response | The assumption is about the residuals | Check the residuals after fitting |
+| Transforming counts or proportions | Biased estimates, and a different question | Use the right distribution (GLM) |
+| Ignoring groups or repeated measures | Pseudoreplication, $P$-values too small | Random effects, GEE |
+| A test for each pair of groups or each variable | Multiple testing | One model with all the groups, and planned contrasts |
+| A non-parametric test as the default option | Less information, and it does not handle groups or covariates | A GLM with the right distribution |
+| Choosing the variables by AIC to explain causes | AIC is a tool for prediction | Use a causal diagram |
+| A complex model for a small dataset | Unstable estimates, convergence problems | Simplify, or use a Bayesian model with informative priors |
+
+> **Simple is better, when it is correct.** The best model is not the most sophisticated one, but the simplest model that respects the nature of the response and the structure of the data. A well-justified GLM is better than a complex model that nobody (including you) can interpret.
+
+---
+
+# Key ideas
+
+- Most models of the course are variations of the linear model: GLMs change the distribution, GAMs the shape of the effects, and mixed models the structure of the data.
+- Four questions guide the choice: the question, the type of response, the predictors, and the independence of the observations.
+- The distribution comes from the nature of the response, not from a normality test on the raw data.
+- The unit of replication decides the structure of the model.
+- Choose the model before looking at the results, and check it with the residuals.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: Choose the model
+
+For each study, answer the four questions and propose a model (and the lesson where you can find it):
+
+a) The number of bees visiting 40 flowers of *Tristerix corymbosus*, recorded during 15 minutes in two habitats.
+b) Whether 200 seeds germinate or not after passing through the gut of three bird species.
+c) The percentage of leaf area damaged by herbivores in 30 plants, measured in five sites.
+d) The abundance of 25 beetle species in pitfall traps placed in native forest and plantations.
+e) The hour of the day when *Dromiciops gliroides* is recorded by camera traps in summer and winter.
+f) The body mass of 60 lizards along an altitudinal gradient, with a curved relationship.
+
+## Exercise 2: One model, many names
+
+Using the data of lesson 4 (`04-cactus.txt`), show that a one-way ANOVA with `aov()` and a linear model with `lm()` give the same $F$ and $P$-value. (Hint: the data are in "wide" format, so you need to reshape them with `pivot_longer()` first.)
+
+## Exercise 3: Fruit removal
+
+Fruit removal in the mistletoe data is a proportion of fruits (`removal`) out of the crop size (`crop_size`). Fit a binomial GLM with `cbind(removed, not_removed)` as the response and habitat as predictor. Check the dispersion. What would you do if it is much larger than 1? (Hint: see lessons 14 and 23.)
+
+## Exercise 4: Your own study
+
+Answer the four questions for the study that you designed in the sampling design lesson. Which model would you use, and how would you check it?
+
+---
+
+# Recommended Readings
+
+- **Zuur, A.F., Ieno, E.N. & Elphick, C.S.** (2010). A protocol for data exploration to avoid common statistical problems. *Methods in Ecology and Evolution*, 1, 3-14.
+- **Zuur, A.F. & Ieno, E.N.** (2016). A protocol for conducting and presenting results of regression-type analyses. *Methods in Ecology and Evolution*, 7, 636-645.
+- **Bolker, B.M. et al.** (2009). Generalized linear mixed models: a practical guide for ecology and evolution. *Trends in Ecology & Evolution*, 24, 127-135.
+- **O'Hara, R.B. & Kotze, D.J.** (2010). Do not log-transform count data. *Methods in Ecology and Evolution*, 1, 118-122.
+- **Warton, D.I. & Hui, F.K.C.** (2011). The arcsine is asinine: the analysis of proportions in ecology. *Ecology*, 92, 3-10.
+- **Douma, J.C. & Weedon, J.T.** (2019). Analysing continuous proportions in ecology and evolution: a practical introduction to beta and Dirichlet regression. *Methods in Ecology and Evolution*, 10, 1412-1430.
+- **Harrison, X.A. et al.** (2018). A brief introduction to mixed effects modelling and multi-model inference in ecology. *PeerJ*, 6, e4794.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
