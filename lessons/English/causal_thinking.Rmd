@@ -397,7 +397,7 @@ claims <- data.frame(
         p_of(seedling ~ dg_visits + crop_size, "crop_size"),
         p_of(seedling ~ dg_visits + flowers, "flowers"))
 )
-claims$P <- round(claims$P, 3)
+claims$P <- ifelse(claims$P < 0.001, "< 0.001", sprintf("%.3f", claims$P))
 claims
 ```
 
