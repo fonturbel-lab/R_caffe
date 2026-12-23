@@ -11,7 +11,7 @@
 
 <meta name="author" content="Francisco E. Fontúrbel" />
 
-<meta name="date" content="2026-12-22" />
+<meta name="date" content="2026-12-23" />
 
 <title>Causal Thinking: DAGs, Confounders, and Colliders</title>
 
@@ -2903,7 +2903,7 @@ border-radius: 0px;
 Colliders</h1>
 <h3 class="subtitle">Experimental Design and Biostatistics Course</h3>
 <h4 class="author">Francisco E. Fontúrbel</h4>
-<h4 class="date">2026-12-22</h4>
+<h4 class="date">2026-12-23</h4>
 
 </div>
 
@@ -3548,40 +3548,40 @@ of the variable that should have no effect:</p>
 <span id="cb25-17"><a href="#cb25-17" tabindex="-1"></a>        <span class="fu">p_of</span>(seedling <span class="sc">~</span> dg_visits <span class="sc">+</span> crop_size, <span class="st">&quot;crop_size&quot;</span>),</span>
 <span id="cb25-18"><a href="#cb25-18" tabindex="-1"></a>        <span class="fu">p_of</span>(seedling <span class="sc">~</span> dg_visits <span class="sc">+</span> flowers, <span class="st">&quot;flowers&quot;</span>))</span>
 <span id="cb25-19"><a href="#cb25-19" tabindex="-1"></a>)</span>
-<span id="cb25-20"><a href="#cb25-20" tabindex="-1"></a>claims<span class="sc">$</span>P <span class="ot">&lt;-</span> <span class="fu">round</span>(claims<span class="sc">$</span>P, <span class="dv">3</span>)</span>
+<span id="cb25-20"><a href="#cb25-20" tabindex="-1"></a>claims<span class="sc">$</span>P <span class="ot">&lt;-</span> <span class="fu">ifelse</span>(claims<span class="sc">$</span>P <span class="sc">&lt;</span> <span class="fl">0.001</span>, <span class="st">&quot;&lt; 0.001&quot;</span>, <span class="fu">sprintf</span>(<span class="st">&quot;%.3f&quot;</span>, claims<span class="sc">$</span>P))</span>
 <span id="cb25-21"><a href="#cb25-21" tabindex="-1"></a>claims</span></code></pre></div>
 <div class="kable-table">
 <table>
 <thead>
 <tr class="header">
 <th align="left">claim</th>
-<th align="right">P</th>
+<th align="left">P</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
 <td align="left">Crop size ⊥ habitat</td>
-<td align="right">0.375</td>
+<td align="left">0.375</td>
 </tr>
 <tr class="even">
 <td align="left">Flowers ⊥ habitat</td>
-<td align="right">0.409</td>
+<td align="left">0.409</td>
 </tr>
 <tr class="odd">
 <td align="left">Visits ⊥ flowers | crop size</td>
-<td align="right">0.636</td>
+<td align="left">0.636</td>
 </tr>
 <tr class="even">
 <td align="left">Seedlings ⊥ habitat | visits</td>
-<td align="right">0.000</td>
+<td align="left">&lt; 0.001</td>
 </tr>
 <tr class="odd">
 <td align="left">Seedlings ⊥ crop size | visits</td>
-<td align="right">0.001</td>
+<td align="left">&lt; 0.001</td>
 </tr>
 <tr class="even">
 <td align="left">Seedlings ⊥ flowers | visits</td>
-<td align="right">0.054</td>
+<td align="left">0.054</td>
 </tr>
 </tbody>
 </table>
@@ -3873,7 +3873,7 @@ and Inference</em>. 2nd ed. Cambridge University Press.</li>
 <div class="sourceCode" id="cb32"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb32-1"><a href="#cb32-1" tabindex="-1"></a><span class="fu">sessionInfo</span>()</span></code></pre></div>
 <pre><code>#&gt; R version 4.5.1 (2025-06-13)
 #&gt; Platform: aarch64-apple-darwin20
-#&gt; Running under: macOS 27.3
+#&gt; Running under: macOS 27.3.1
 #&gt; 
 #&gt; Matrix products: default
 #&gt; BLAS:   /Library/Frameworks/R.framework/Versions/4.5-arm64/Resources/lib/libRblas.0.dylib 
