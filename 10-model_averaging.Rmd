@@ -108,7 +108,7 @@ Lower AIC values indicate better models!
 
 Other common variations are:
 
-- AICc = AIC corrected for small sample sizes (N ≤ 20).
+- AICc = AIC corrected for small sample sizes. Burnham & Anderson (2002) recommend it whenever n/k < 40 (n = sample size, k = number of parameters), which is the usual situation in ecology.
 
 - BIC = Bayesian Information Criterion, penalizes model complexity more severely.
 
@@ -117,7 +117,7 @@ Other common variations are:
 
 ### Model selection
 
-We will use the `dredge` function from the `MuMIn` library to produce all possible models (yes, they are way too many to do this by hand!). There are different options to rank model performance, the most common is the Akaike Information Criterion (AIC) that have lower values when models perform better. In this case we will use the Bayesian Information Criterion (BIC), which works in a similar way. We will consider only those models with a delta BIC < 5 (models with larger differences explain very little of the variance and can be discarded).
+We will use the `dredge` function from the `MuMIn` library to produce all possible models (yes, they are way too many to do this by hand!). There are different options to rank model performance, the most common is the Akaike Information Criterion (AIC) that have lower values when models perform better. In this case we will use the Bayesian Information Criterion (BIC), which works in a similar way. We will consider only those models with a delta BIC < 5 (models with larger differences have much less support from the data than the best model, so we can discard them). Please notice that delta BIC measures the relative support of each model, not the variance that it explains.
 
 
 ```{r mamm2}
@@ -134,7 +134,7 @@ mamm3s %>%
 ```
 
 
-Now that we have our models, we see that none of them explained >80% of the variance alone (this can be found in the "weight" column), we will estimate the importance of each parameter by summing the weights of all models including a given variable and then representing it using a barplot:
+Now that we have our models, we see that none of them has more than 80% of the support of the data (this can be found in the "weight" column, which is the weight of evidence for each model among the candidates), we will estimate the importance of each parameter by summing the weights of all models including a given variable and then representing it using a barplot:
 
 ```{r mamm3}
 get.models(mamm3, subset = delta < 2)
