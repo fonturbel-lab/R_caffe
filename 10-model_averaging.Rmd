@@ -1,7 +1,7 @@
 ---
 title: "10 - Model averaging and regression trees"
 author: "Francisco E. Fonturbel"
-date: "13/November/2025"
+date: "24/December/2026"
 output: 
   html_document:
     includes:
