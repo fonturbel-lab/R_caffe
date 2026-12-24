@@ -1,0 +1,415 @@
+---
+title: "Likelihood, Information Criteria, and Overfitting"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(MASS)        # negative binomial GLMs
+
+# MASS also has a select() function, so we keep the one from dplyr
+select <- dplyr::select
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Where does AIC come from?
+
+We have used AIC in many lessons: to compare distributions (lessons 11 and 12), to select variables and average models (lesson 10), and to compare structural equation models (lesson 23). The rule was always "lower is better". But what does AIC measure, and why does it work?
+
+To answer this, we need three ideas:
+
+1. **Likelihood:** how well a model, with some values of its parameters, explains the data that we observed.
+2. **Overfitting:** a model with more parameters always fits our data better, but it may predict new data worse.
+3. **Information criteria and cross-validation:** two ways to estimate how well a model will predict **new** data, which is what we really want to know.
+
+---
+
+# Likelihood
+
+## One parameter
+
+Suppose that we sow 10 mistletoe seeds and 7 of them germinate (a hypothetical example). If the probability of germination is $p$, the probability of observing exactly 7 germinated seeds out of 10 is given by the binomial distribution:
+
+$$
+P(y = 7 \mid p) = \binom{10}{7} \, p^{7} \, (1 - p)^{3}
+$$
+
+We know the data (7 of 10), and we do not know $p$. If we read this formula as a function of $p$, it is called the **likelihood**, $L(p \mid \text{data})$. It tells us how compatible each value of $p$ is with the data that we observed:
+
+```{r likelihood-binomial, fig.height=4}
+germination <- data.frame(p = seq(0, 1, by = 0.001)) |>
+  mutate(likelihood = dbinom(7, size = 10, prob = p))
+
+ggplot(germination, aes(p, likelihood)) +
+  geom_line(linewidth = 1, color = "#2E86AB") +
+  geom_vline(xintercept = 0.7, linetype = "dashed", color = "firebrick") +
+  annotate("text", x = 0.71, y = 0.05, hjust = 0, color = "firebrick",
+           label = "Maximum likelihood\nestimate: p = 0.7") +
+  labs(x = "Probability of germination (p)", y = "Likelihood",
+       title = "7 of 10 seeds germinated",
+       subtitle = "Hypothetical data")
+```
+
+The value of $p$ with the highest likelihood is the **maximum likelihood estimate** (MLE): here, $\hat{p} = 7/10 = 0.7$. A value of $p = 0.2$ is very unlikely to produce 7 germinated seeds out of 10, and $p = 0.6$ is almost as good as 0.7.
+
+> **Likelihood is not a probability of the parameter.** The likelihood curve does not add up to 1, and it does not say "there is a 30% chance that $p$ = 0.7". It compares how well different values of the parameter explain the same data. The Bayesian approach (lesson 22) combines the likelihood with a prior to obtain real probabilities for the parameters.
+
+## Many observations
+
+With several independent observations, the likelihood is the **product** of the probabilities of each observation. Multiplying many small numbers gives tiny values, so we always work with the **log-likelihood** (the sum of the logs), which is easier to compute and has its maximum at the same place:
+
+$$
+\log L(\theta \mid y_1, \dots, y_n) = \sum_{i=1}^{n} \log P(y_i \mid \theta)
+$$
+
+This is what `glm()`, `glm.nb()`, `glmer()`, and most of the models of the course do: they search for the parameter values that maximize the log-likelihood. Even `lm()`, which uses least squares, gives the same estimates as maximum likelihood with a Gaussian distribution. Let's check it with the enzyme data of lesson 8:
+
+```{r loglik-lm}
+enzymes <- read.csv("../../data/08_enzactivity.csv")
+m_enzyme <- lm(enzactiv ~ temperature, data = enzymes)
+
+# The log-likelihood calculated by R
+logLik(m_enzyme)
+
+# The same, by hand: the sum of the log-probability of each observation
+sigma_ml <- sqrt(mean(residuals(m_enzyme)^2))   # maximum likelihood estimate of sigma
+sum(dnorm(enzymes$enzactiv, mean = fitted(m_enzyme), sd = sigma_ml, log = TRUE))
+```
+
+Both numbers are identical. The `df = 3` in the output is the number of estimated parameters: intercept, slope, and the residual standard deviation.
+
+## Comparing two nested models
+
+Two models are **nested** if one of them is a special case of the other (for example, the same model with one predictor fixed at zero). The **likelihood ratio test** compares them using the difference in log-likelihood:
+
+$$
+\text{LR} = 2 \, \big( \log L_{\text{complex}} - \log L_{\text{simple}} \big) \sim \chi^2_{\Delta k}
+$$
+
+where $\Delta k$ is the number of extra parameters. Let's ask if the habitat explains the number of mistletoe seedlings (data of lessons 11 and 23):
+
+```{r lrt}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mistletoe$novel <- ifelse(mistletoe$s250clasif == "Novel", 1, 0)
+
+m_null    <- glm.nb(seedling ~ 1, data = mistletoe)
+m_habitat <- glm.nb(seedling ~ novel, data = mistletoe)
+
+LR <- 2 * (as.numeric(logLik(m_habitat)) - as.numeric(logLik(m_null)))
+c(LR = LR, P = pchisq(LR, df = 1, lower.tail = FALSE))
+
+# The same test with anova()
+anova(m_null, m_habitat)
+```
+
+This is the test behind `anova()` for GLMs, `drop1()`, and many of the $P$-values of the course. It only works for nested models fitted to the same data.
+
+---
+
+# Overfitting
+
+If we add parameters to a model, the likelihood can only increase (or stay the same): in the worst case, the new parameter is estimated near zero and changes nothing. So the model with the highest likelihood is always the most complex one. Is it the best?
+
+Let's simulate (with simulated data) the activity of *Dromiciops gliroides* along a temperature gradient, with a true curved (quadratic) relationship. We fit polynomials of increasing degree to 30 observations, and we test each model with 1,000 **new** observations from the same population:
+
+```{r overfit-sim}
+true_activity <- function(temp) 2 + 0.8 * temp - 0.04 * temp^2
+simulate_activity <- function(n) {
+  data.frame(temp = runif(n, 2, 18)) |>
+    mutate(activity = true_activity(temp) + rnorm(n, sd = 1))
+}
+
+training <- simulate_activity(30)     # the data of our study
+new_data <- simulate_activity(1000)   # data that we did not see
+
+rmse <- function(observed, predicted) sqrt(mean((observed - predicted)^2))
+
+fits <- lapply(1:8, function(d) lm(activity ~ poly(temp, d), data = training))
+
+errors <- data.frame(
+  degree = 1:8,
+  training = sapply(fits, function(m) rmse(training$activity, fitted(m))),
+  new = sapply(fits, function(m) rmse(new_data$activity, predict(m, new_data))),
+  AIC = sapply(fits, AIC)
+)
+errors
+```
+
+```{r overfit-plot, fig.width=10, fig.height=4.5}
+grid <- data.frame(temp = seq(2, 18, length.out = 300))
+curves <- bind_rows(lapply(c(1, 2, 8), function(d) {
+  grid |> mutate(degree = paste("Degree", d), activity = predict(fits[[d]], grid))
+}))
+
+p_curves <- ggplot(training, aes(temp, activity)) +
+  geom_line(data = curves, aes(color = degree), linewidth = 1) +
+  geom_point(size = 2) +
+  scale_color_manual(values = c("#F2A541", "#2E86AB", "firebrick"), name = NULL) +
+  coord_cartesian(ylim = c(0, 9)) +
+  labs(x = "Temperature (°C)", y = "Activity", title = "Three polynomials") +
+  theme(legend.position = "bottom")
+
+p_errors <- errors |>
+  pivot_longer(c(training, new), names_to = "data", values_to = "rmse") |>
+  mutate(data = ifelse(data == "training", "Our 30 observations", "1,000 new observations")) |>
+  ggplot(aes(degree, rmse, color = data)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  scale_color_manual(values = c("firebrick", "#2E86AB"), name = NULL) +
+  scale_x_continuous(breaks = 1:8) +
+  labs(x = "Degree of the polynomial", y = "Prediction error (RMSE)",
+       title = "Fit vs. prediction") +
+  theme(legend.position = "bottom")
+
+p_curves + p_errors + plot_annotation(subtitle = "Simulated data | True relationship: quadratic")
+```
+
+The error on our own data always decreases with complexity. The error on new data decreases until the model captures the real shape (degree 2), and then it increases: the complex models are fitting the **noise** of our 30 observations, and that noise will not be repeated in new data. This is **overfitting**.
+
+| | Underfitting | Good fit | Overfitting |
+|---|---|---|---|
+| Example | Degree 1 | Degree 2 | Degree 8 |
+| Error on our data | High | Low | Lowest |
+| Error on new data | High | Lowest | High |
+| Problem | Misses real patterns | | Learns the noise as if it were a pattern |
+
+In real studies we do not have 1,000 new observations. We need a way to estimate the error on new data using only our data. There are two main approaches: **information criteria** and **cross-validation**.
+
+---
+
+# Information criteria
+
+## AIC
+
+Hirotugu Akaike (1973) showed that the log-likelihood of a model on its own data is too optimistic, and that the optimism is approximately equal to the number of parameters, $k$. Correcting for it gives the **Akaike Information Criterion**:
+
+$$
+\text{AIC} = -2 \log L + 2k
+$$
+
+The first term measures the fit (lower is better), and the second one penalizes the complexity. AIC estimates how well the model would predict new data from the same process (technically, the Kullback-Leibler distance between the model and the truth, plus a constant). In our simulation, AIC chose the degree `r which.min(errors$AIC)`, and the error on new data was minimal at degree `r which.min(errors$new)`.
+
+Some important properties:
+
+- **AIC values have no meaning by themselves.** An AIC of 150 is not "good" or "bad". Only the **differences** between models fitted to the same data are meaningful.
+- **AIC compares the models that we give it.** If all of them are bad, AIC will choose the least bad.
+- **AIC is not a test.** It has no $P$-value, and it does not need nested models.
+
+## Small samples: AICc
+
+With small samples (relative to the number of parameters), AIC still favors complex models. The **corrected AIC** adds an extra penalty:
+
+$$
+\text{AIC}_c = \text{AIC} + \frac{2k(k + 1)}{n - k - 1}
+$$
+
+Burnham & Anderson (2002) recommend AICc whenever $n/k < 40$, which is the usual situation in ecology. With large samples, AICc and AIC are almost identical, so using AICc always is a safe choice.
+
+## BIC
+
+The **Bayesian Information Criterion** uses a larger penalty that grows with the sample size:
+
+$$
+\text{BIC} = -2 \log L + k \log(n)
+$$
+
+BIC tends to choose simpler models than AIC. It has a different goal: it tries to find the "true" model if it is among the candidates, whereas AIC tries to find the model that predicts best. In ecology, where the true model is never among our candidates, AIC (or AICc) is the most common choice.
+
+## Comparing models: ΔAIC and weights
+
+Let's compare several models for the mistletoe seedlings. For each model we calculate $\Delta_i = \text{AIC}_{c,i} - \text{AIC}_{c,\min}$, and the **Akaike weight**:
+
+$$
+w_i = \frac{\exp(-\Delta_i / 2)}{\sum_j \exp(-\Delta_j / 2)}
+$$
+
+which can be read as the weight of evidence in favor of each model, among the candidates.
+
+```{r aic-table}
+formulas <- list(
+  "Null"                     = seedling ~ 1,
+  "Habitat"                  = seedling ~ novel,
+  "Habitat + visits"         = seedling ~ novel + dg_visits,
+  "Habitat + crop"           = seedling ~ novel + crop_size,
+  "Habitat + visits + crop"  = seedling ~ novel + dg_visits + crop_size,
+  "Visits + crop"            = seedling ~ dg_visits + crop_size
+)
+
+candidates <- lapply(formulas, glm.nb, data = mistletoe)
+
+n <- nrow(mistletoe)
+aic_table <- data.frame(
+  model = names(candidates),
+  k = sapply(candidates, function(m) attr(logLik(m), "df")),
+  logLik = sapply(candidates, function(m) as.numeric(logLik(m)))
+) |>
+  mutate(AICc = -2 * logLik + 2 * k + 2 * k * (k + 1) / (n - k - 1),
+         delta = AICc - min(AICc),
+         weight = exp(-delta / 2) / sum(exp(-delta / 2))) |>
+  arrange(delta) |>
+  mutate(across(c(logLik, AICc, delta), \(x) round(x, 1)),
+         weight = round(weight, 2))
+rownames(aic_table) <- NULL
+aic_table
+```
+
+The number of parameters ($k$) includes the intercept and the $\theta$ parameter of the negative binomial. How do we read this table?
+
+- Models with $\Delta < 2$ have similar support. Here, `r sum(aic_table$delta < 2)` models are in that group, and no model has most of the weight. There is **model selection uncertainty**, and this is the situation where model averaging (lesson 10) makes sense.
+- Models with $\Delta$ between about 4 and 7 have considerably less support, and those with $\Delta > 10$ have essentially none (Burnham & Anderson 2002). Here, the null model and the only model without habitat have $\Delta$ = `r aic_table$delta[aic_table$model == "Null"]` and `r aic_table$delta[aic_table$model == "Visits + crop"]`, and together they have only `r round(100 * sum(aic_table$weight[aic_table$model %in% c("Null", "Visits + crop")]))`% of the weight. The habitat is the most important predictor.
+- **Be careful with uninformative parameters** (Arnold 2010). If a model is a simpler model plus one parameter, and its AICc is not clearly lower (by less than 2 units), the extra parameter does not really improve the predictions, even if the model is within the $\Delta < 2$ group. Here, adding visits to the habitat model lowers the AICc by only `r round(aic_table$AICc[aic_table$model == "Habitat"] - aic_table$AICc[aic_table$model == "Habitat + visits"], 1)` units, and adding crop size makes it worse. Both are candidates for uninformative parameters.
+
+> **AIC is a tool for prediction.** In the model choice lesson, the residuals of the model with habitat and visits showed a clear pattern that disappeared when we added crop size, and in the causal thinking lesson crop size was needed to estimate the effect of visits. However, AIC does not prefer the model with crop size. There is no contradiction: AIC asks which model predicts best, not which model is correct for a causal question, nor which model meets the assumptions. Always check the residuals of the selected models.
+
+---
+
+# Cross-validation
+
+The direct way to estimate the error on new data is to **create** new data: we set aside part of our observations, fit the model with the rest, and check how well it predicts the observations that it did not see.
+
+- **k-fold cross-validation:** split the data into $k$ groups (usually 5 or 10). Fit the model $k$ times, each time leaving one group out, and predict it.
+- **Leave-one-out (LOO):** the extreme case, with $k = n$. Each observation is predicted by a model fitted to all the others.
+
+To evaluate the predictions, we can use the log-likelihood of the held-out observations (the **log score**). Multiplied by −2, it is on the same scale as AIC. Let's apply LOO to our mistletoe models:
+
+```{r loo-cv}
+loo_deviance <- function(formula, data) {
+  log_scores <- sapply(seq_len(nrow(data)), function(i) {
+    m <- glm.nb(formula, data = data[-i, ])                    # fit without observation i
+    mu <- predict(m, newdata = data[i, ], type = "response")    # predict observation i
+    dnbinom(data$seedling[i], size = m$theta, mu = mu, log = TRUE)
+  })
+  -2 * sum(log_scores)
+}
+
+cv_table <- data.frame(
+  model = names(formulas),
+  AIC = sapply(candidates, AIC),
+  LOO = sapply(formulas, loo_deviance, data = mistletoe)
+) |>
+  mutate(across(c(AIC, LOO), \(x) round(x, 1))) |>
+  arrange(LOO)
+rownames(cv_table) <- NULL
+cv_table
+```
+
+Both columns rank the models in a very similar way, and the values are close. This is not a coincidence: AIC is a mathematical approximation of leave-one-out cross-validation (Stone 1977). AIC is much faster, and cross-validation makes fewer assumptions.
+
+| | AIC / AICc | Cross-validation |
+|---|---|---|
+| What it estimates | Prediction of new data, from one fit | Prediction of new data, by refitting the model |
+| Speed | Instantaneous | Slow (the model is fitted $k$ or $n$ times) |
+| Needs a likelihood | Yes | No (any measure of error works) |
+| Works with | Models fitted by maximum likelihood | Any model, including machine learning (lesson 10) |
+| Grouped or spatial data | Ignores the structure | Can leave out whole groups (blocked cross-validation) |
+
+> **Leave out what you want to predict.** If observations are grouped (plants within sites) and we want to predict new sites, we must leave out whole sites. Leaving out single plants lets the model "see" the other plants of the same site, and the error will look smaller than it really is.
+
+The Bayesian models of lesson 22 have their own versions: **WAIC** and **PSIS-LOO** (with `loo()` in `brms`), which estimate the leave-one-out error without refitting the model.
+
+---
+
+# Rules for using AIC
+
+| Rule | Why |
+|---|---|
+| Compare only models fitted to the **same observations** | Rows with missing values in one predictor are dropped silently, and AIC values from different datasets cannot be compared |
+| Compare only models of the **same response** | `log(y)` and `y` are different responses: their likelihoods are not comparable |
+| Different distributions are OK | Poisson vs. negative binomial vs. zero-inflated, if they model the same response (lessons 11 and 12) |
+| Use ML, not REML, to compare fixed effects in mixed models | REML likelihoods are not comparable when the fixed effects differ (`lmer(..., REML = FALSE)`) |
+| Define the candidate models **before** looking at the data | Fitting all possible combinations (`dredge()`) increases the risk of finding spurious patterns |
+| Check the best model | AIC chooses the best of the candidates, even if all of them are bad |
+| Do not mix AIC and $P$-values to choose variables | They answer different questions |
+| Prediction and causal questions need different tools | AIC is for prediction; for causal effects, use a causal diagram (causal thinking lesson) |
+
+---
+
+# Key ideas
+
+- The likelihood measures how compatible some parameter values are with the data. Most models of the course are fitted by maximizing it.
+- More parameters always improve the fit to our data, but not the prediction of new data: this is overfitting.
+- AIC corrects the log-likelihood for the number of parameters, to estimate the prediction error on new data. Use AICc with small samples.
+- Only the differences in AIC are meaningful, and only among models of the same response fitted to the same data.
+- Cross-validation estimates the prediction error directly, and AIC is an approximation of it.
+- AIC chooses models for prediction. It does not test hypotheses, and it does not identify causal effects.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: A likelihood by hand
+
+In a sample of 20 *Tristerix corymbosus* plants, 6 were visited by *Dromiciops gliroides*. Plot the likelihood of the probability of visit, and find the maximum likelihood estimate. How does the curve change with 60 of 200 plants visited?
+
+## Exercise 2: More overfitting
+
+Repeat the overfitting simulation with 100 observations instead of 30. Does the problem disappear? And with a standard deviation of the noise of 3 instead of 1?
+
+## Exercise 3: The missing values trap
+
+Add `NA` to the variable `crop_size` of five plants, and calculate the AIC of the models "Habitat" and "Habitat + crop". Check the number of observations used by each model with `nobs()`. Why is the comparison wrong, and how would you fix it?
+
+## Exercise 4: k-fold cross-validation
+
+Modify the function `loo_deviance()` to do a 5-fold cross-validation. Are the results similar to leave-one-out? Do they change if you repeat it with a different seed?
+
+---
+
+# Recommended Readings
+
+- **Burnham, K.P. & Anderson, D.R.** (2002). *Model Selection and Multimodel Inference: A Practical Information-Theoretic Approach*. 2nd ed. Springer.
+- **Johnson, J.B. & Omland, K.S.** (2004). Model selection in ecology and evolution. *Trends in Ecology & Evolution*, 19, 101-108.
+- **Arnold, T.W.** (2010). Uninformative parameters and model selection using Akaike's Information Criterion. *Journal of Wildlife Management*, 74, 1175-1178.
+- **Burnham, K.P., Anderson, D.R. & Huyvaert, K.P.** (2011). AIC model selection and multimodel inference in behavioral ecology: some background, observations, and comparisons. *Behavioral Ecology and Sociobiology*, 65, 23-35.
+- **Tredennick, A.T., Hooker, G., Ellner, S.P. & Adler, P.B.** (2021). A practical guide to selecting models for exploration, inference, and prediction in ecology. *Ecology*, 102, e03336.
+- **Yates, L.A., Aandahl, Z., Richards, S.A. & Brook, B.W.** (2023). Cross validation for model selection: a review with examples from ecology. *Ecological Monographs*, 93, e1557.
+- **Akaike, H.** (1973). Information theory and an extension of the maximum likelihood principle. In: Petrov, B.N. & Csáki, F. (eds.), *Second International Symposium on Information Theory*, pp. 267-281. Akadémiai Kiadó, Budapest.
+- **Stone, M.** (1977). An asymptotic equivalence of choice of model by cross-validation and Akaike's criterion. *Journal of the Royal Statistical Society, Series B*, 39, 44-47.
+- **Hooten, M.B. & Hobbs, N.T.** (2015). A guide to Bayesian model selection for ecologists. *Ecological Monographs*, 85, 3-28.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
