@@ -82,6 +82,8 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - How to Choose a Model: A Map of the Course (`lessons/English/`)
 
+- Likelihood, Information Criteria, and Overfitting (`lessons/English/`)
+
 - Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
 
 
