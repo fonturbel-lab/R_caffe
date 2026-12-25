@@ -1,0 +1,409 @@
+---
+title: "Fixed and Random Effects: Nesting, Crossing, and Shrinkage"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(lme4)        # mixed models
+library(lmerTest)    # P-values for mixed models
+library(DiagrammeR)  # to draw diagrams
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Data come in groups
+
+Ecological data are rarely a collection of independent observations. We measure several plants in each site, several leaves in each plant, the same nest every week, the same sites every year. In the sampling design lesson we saw that ignoring these groups leads to **pseudoreplication**, and that a mixed model is one of the solutions. In lessons 5, 6, and 14 we fitted nested ANOVAs, repeated measures, and mixed models.
+
+This lesson explains what a random effect *is*, and how to decide which variables should be fixed or random, how to write nested and crossed designs, and what the model does with the groups (it "shrinks" them!).
+
+---
+
+# Fixed or random?
+
+Imagine that we measure fruit set in 20 mistletoe plants in each of 8 sites. We can include the site in the model in two ways:
+
+- As a **fixed effect**: the model estimates a separate mean for each site, and each one is a parameter. The sites are treated as the only ones that matter.
+- As a **random effect**: the model assumes that the site means come from a **distribution** (usually normal), and it estimates the variance of that distribution. The sites are treated as a sample of all the possible sites.
+
+In equations, a model with a random intercept for site $j$ and plant $i$ is:
+
+$$
+y_{ij} = \beta_0 + \beta_1 x_{ij} + u_j + \varepsilon_{ij}, \qquad u_j \sim N(0, \sigma^2_{\text{site}}), \qquad \varepsilon_{ij} \sim N(0, \sigma^2)
+$$
+
+The fixed part ($\beta_0 + \beta_1 x_{ij}$) is the same for all the sites. The random part ($u_j$) is the deviation of each site from the average, and instead of estimating 8 separate parameters, the model estimates **one**: the variance among sites, $\sigma^2_{\text{site}}$.
+
+There is no universal rule, but these questions help:
+
+| Question | Fixed effect | Random effect |
+|---|---|---|
+| Are the levels of interest by themselves? | Yes (treatments, habitats, sexes) | No, they are a sample (sites, individuals, years) |
+| Would the levels be different if we repeated the study? | No, the same levels | Yes, other sites or individuals |
+| Do we want to generalize beyond these levels? | No | Yes, to the population of sites |
+| How many levels are there? | Any number | Ideally 5 or more (see below) |
+| What do we estimate? | One parameter per level | One variance |
+
+> **The same variable can be fixed in one study and random in another.** "Year" is random if we want to know how much the response varies among years, and fixed if we want to compare a dry year with a wet one. The decision depends on the question, not on the variable.
+
+---
+
+# Three ways to deal with groups
+
+Let's simulate (with simulated data) the fruit set of a mistletoe in 20 sites. As often happens in the field, we could measure many plants in some sites, and only two or three plants in others:
+
+```{r shrink-data}
+n_sites <- 20
+site_info <- data.frame(
+  site = factor(sprintf("S%02d", 1:n_sites)),
+  n = rep(c(2, 3, 5, 10, 30), each = 4),            # plants per site
+  true_mean = 50 + rnorm(n_sites, sd = 6)           # true mean fruit set (%) per site
+)
+
+plants <- site_info[rep(1:n_sites, site_info$n), ] |>
+  mutate(fruit_set = true_mean + rnorm(n(), sd = 12))
+```
+
+We can estimate the mean of each site in three ways:
+
+1. **Complete pooling:** ignore the sites, and use the overall mean for all of them. It assumes that all the sites are identical.
+2. **No pooling:** use the mean of each site, calculated only with its own plants (this is what a fixed effect of site does). It assumes that the sites have nothing in common.
+3. **Partial pooling:** a mixed model with site as a random effect. Each site estimate is a compromise between its own mean and the overall mean.
+
+```{r shrink-models}
+m_random <- lmer(fruit_set ~ 1 + (1 | site), data = plants)
+
+estimates <- plants |>
+  group_by(site, n, true_mean) |>
+  summarise(no_pooling = mean(fruit_set), .groups = "drop") |>
+  mutate(partial_pooling = coef(m_random)$site[as.character(site), "(Intercept)"],
+         complete_pooling = mean(plants$fruit_set))
+```
+
+```{r shrink-plot, fig.height=5.5}
+grand_mean <- fixef(m_random)[["(Intercept)"]]
+
+ggplot(estimates, aes(y = reorder(site, no_pooling))) +
+  geom_vline(xintercept = grand_mean, linetype = "dashed", color = "grey40") +
+  geom_segment(aes(x = no_pooling, xend = partial_pooling, yend = reorder(site, no_pooling)),
+               arrow = arrow(length = unit(0.15, "cm")), color = "grey50") +
+  geom_point(aes(x = no_pooling, color = "No pooling (site mean)"), size = 2.5) +
+  geom_point(aes(x = partial_pooling, color = "Partial pooling (mixed model)"), size = 2.5) +
+  geom_text(aes(x = 25, label = paste("n =", n)), size = 3.2, hjust = 0) +
+  scale_color_manual(values = c("#A23B72", "#2E86AB"), name = NULL) +
+  labs(x = "Estimated mean fruit set (%)", y = NULL,
+       title = "Shrinkage towards the overall mean",
+       subtitle = "Simulated data | Dashed line: overall mean estimated by the mixed model") +
+  theme(legend.position = "bottom")
+```
+
+The mixed model pulls every site towards the overall mean, and this is called **shrinkage**. But not every site is pulled equally: the sites with 30 plants barely move, and the sites with 2 or 3 plants move a lot. The amount of shrinkage depends on how much information each site has:
+
+$$
+\hat{\mu}_j^{\text{partial}} = w_j \, \bar{y}_j + (1 - w_j) \, \hat{\mu}, \qquad w_j = \frac{\sigma^2_{\text{site}}}{\sigma^2_{\text{site}} + \sigma^2 / n_j}
+$$
+
+The weight $w_j$ of the site's own mean grows with the number of plants ($n_j$) and with the variance among sites ($\sigma^2_{\text{site}}$). A site with few plants has a noisy mean, so the model "borrows strength" from the other sites.
+
+Is shrinkage good? As this is a simulation, we know the true mean of each site and we can check which estimates are closer to the truth:
+
+```{r shrink-error}
+estimates |>
+  pivot_longer(c(no_pooling, partial_pooling, complete_pooling),
+               names_to = "method", values_to = "estimate") |>
+  group_by(method) |>
+  summarise(mean_error = round(sqrt(mean((estimate - true_mean)^2)), 2)) |>
+  arrange(mean_error)
+```
+
+Partial pooling gives the smallest error. The no-pooling estimates of the small sites are often extreme just by chance (a site with two very good plants is not necessarily a very good site), and complete pooling ignores the real differences among sites. This is one of the reasons why mixed models are so useful, and the same idea is behind the hierarchical Bayesian models (lesson 22) and the random-effects meta-analysis (lesson 21).
+
+---
+
+# Variance components
+
+A mixed model tells us how the variation is distributed among levels. Let's use the data of lesson 6: the pulse of 18 people measured three times (at the start, and after two exercise periods), with two diets:
+
+```{r repeated-data}
+pulse <- read.table("../../data/06-repeated.txt", header = TRUE) |>
+  mutate(id = factor(id), diet = factor(diet), time = factor(time))
+
+m_pulse <- lmer(pulse ~ diet + time + (1 | id), data = pulse)
+VarCorr(m_pulse)
+```
+
+The standard deviation among individuals is `r round(attr(VarCorr(m_pulse)$id, "stddev"), 1)` beats per minute, and the residual one (within individuals) is `r round(sigma(m_pulse), 1)`. The proportion of variance that is due to individuals is the **intraclass correlation** that we saw in the sampling design lesson:
+
+```{r icc}
+v_id <- attr(VarCorr(m_pulse)$id, "stddev")^2
+v_res <- sigma(m_pulse)^2
+v_id / (v_id + v_res)
+```
+
+Two measurements of the same person are quite similar. Now, what happens if we ignore the individuals?
+
+```{r repeated-compare}
+m_ignoring <- lm(pulse ~ diet + time, data = pulse)
+
+data.frame(
+  term = c("Diet 2", "Time 2", "Time 3"),
+  SE_ignoring_individuals = round(summary(m_ignoring)$coefficients[2:4, "Std. Error"], 2),
+  SE_mixed_model = round(summary(m_pulse)$coefficients[2:4, "Std. Error"], 2),
+  df_mixed_model = round(summary(m_pulse)$coefficients[2:4, "df"]),
+  row.names = NULL
+)
+```
+
+The mixed model changes the standard errors in **opposite** directions:
+
+- **Diet varies between individuals** (each person has one diet). The real replicates of diet are the 18 people, not the 54 measurements, so the standard error **increases** (with `r round(summary(m_pulse)$coefficients[2, "df"])` degrees of freedom: 18 people minus 2 diets).
+- **Time varies within individuals** (each person was measured at the three times). Comparing each person with himself or herself removes the differences among people, so the standard error **decreases**.
+
+This is the same logic of the paired *t*-test (lesson 3) and the repeated measures ANOVA (lesson 6). A mixed model handles it automatically, as long as we tell it which observations belong together.
+
+---
+
+# Nested and crossed effects
+
+When there are two grouping variables, they can be organized in two ways:
+
+```{r nest-cross-diagram, fig.height=3}
+grViz("
+digraph designs {
+  graph [rankdir = TB, nodesep = 0.15, ranksep = 0.35, ordering = out]
+  node [shape = box, style = 'rounded,filled', fillcolor = '#EAF3F7', fontname = Helvetica, fontsize = 11]
+  edge [color = grey40, arrowhead = none]
+  subgraph cluster_nested {
+    label = 'Nested: each site belongs to one valley'; fontname = Helvetica; color = grey70
+    V1 [label = 'Valley A', fillcolor = '#F2A541']; V2 [label = 'Valley B', fillcolor = '#F2A541']
+    S1 [label = 'Site 1']; S2 [label = 'Site 2']; S3 [label = 'Site 3']; S4 [label = 'Site 4']
+    V1 -> S1; V1 -> S2; V2 -> S3; V2 -> S4
+    {rank = same; V1 -> V2 [style = invis]}
+  }
+  subgraph cluster_crossed {
+    label = 'Crossed: every site was visited every year'; fontname = Helvetica; color = grey70
+    Y1 [label = '2023', fillcolor = '#F2A541']; Y2 [label = '2024', fillcolor = '#F2A541']
+    C1 [label = 'Site 1']; C2 [label = 'Site 2']; C3 [label = 'Site 3']
+    Y1 -> C1; Y1 -> C2; Y1 -> C3; Y2 -> C1; Y2 -> C2; Y2 -> C3
+    {rank = same; Y1 -> Y2 [style = invis]}
+  }
+}
+")
+```
+
+- **Nested:** each level of one variable appears in only one level of the other. Sites within valleys, plants within sites, leaves within plants.
+- **Crossed:** the levels of the two variables are combined. Every site sampled in every year, every individual tested by every observer, every plant species visited by many pollinator species.
+
+| Design | lme4 syntax | Meaning |
+|---|---|---|
+| Sites | `(1 | site)` | One random intercept per site |
+| Sites within valleys | `(1 | valley/site)` | Same as `(1 | valley) + (1 | valley:site)` |
+| Sites crossed with years | `(1 | site) + (1 | year)` | Separate variances for sites and years |
+| Effect of temperature varying among sites | `(1 + temp | site)` | Random intercepts and slopes (see below) |
+
+## The labeling trap
+
+Let's use the data of lesson 5: the cockroach infestation (ewww!) measured in four sites, two in the Elqui valley and two in the Limarí valley. In the file, each site has a unique name, but in many field datasets the sites are numbered within each valley (site 1 and site 2 of each valley). Let's create that version:
+
+```{r infest-data}
+infest <- read.table("../../data/05-infest.txt", header = TRUE)
+
+# Number the sites within each valley (1 and 2), as in many field datasets
+infest <- infest |>
+  group_by(valley) |>
+  mutate(site_number = as.integer(factor(site))) |>
+  ungroup()
+
+distinct(infest, valley, site, site_number)
+```
+
+Now, how many groups does the model see?
+
+```{r infest-groups}
+ngrps(lmer(infestation ~ 1 + (1 | site_number), data = infest))          # wrong
+ngrps(lmer(infestation ~ 1 + (1 | valley/site_number), data = infest))   # right
+```
+
+With `(1 | site_number)`, the model thinks that "site 1" of Elqui and "site 1" of Limarí are the **same** site, and it sees only 2 sites. Writing the nesting explicitly (`valley/site_number`) fixes the problem. The safest option is to always give **unique codes** to every unit (as in the original file, or with `paste(valley, site_number)`), so the nesting is explicit in the data and the model cannot be confused.
+
+## Is the valley fixed or random?
+
+The question of this study is whether infestation differs between the two valleys. The valleys are the levels of interest, so the valley is a **fixed** effect, and the sites, a sample of the possible sites in each valley, are **random**:
+
+```{r infest-model}
+m_infest <- lmer(infestation ~ valley + (1 | site), data = infest)
+anova(m_infest)
+```
+
+The difference between valleys is large, but look at the denominator degrees of freedom: `r round(anova(m_infest)[["DenDF"]], 1)`. With two sites per valley, we have only 4 real replicates of the valley effect, not 39 measurements, and the $P$-value is honest about it. A model without the random effect of site would give a much smaller $P$-value (try it!).
+
+---
+
+# Random slopes
+
+A random intercept lets each group have its own mean. A **random slope** lets each group also have its own **effect** of a predictor. Let's simulate (with simulated data) the activity of *Dromiciops gliroides* along a temperature gradient in 8 sites, where the effect of temperature varies among sites:
+
+```{r slopes-sim}
+slopes <- data.frame(site = factor(rep(1:8, each = 15)),
+                     temp = runif(120, 2, 18)) |>
+  mutate(activity = 2 + rnorm(8, sd = 1)[site] +
+                    (0.3 + rnorm(8, sd = 0.1)[site]) * temp +
+                    rnorm(120, sd = 0.8))
+
+m_intercepts <- lmer(activity ~ temp + (1 | site), data = slopes)
+m_slopes     <- lmer(activity ~ temp + (1 + temp | site), data = slopes)
+```
+
+```{r slopes-plot, fig.height=4}
+lines_for <- function(model, label) {
+  co <- coef(model)$site
+  data.frame(site = rownames(co), intercept = co[, 1], slope = co[, 2], model = label)
+}
+
+bind_rows(lines_for(m_intercepts, "Random intercepts: (1 | site)"),
+          lines_for(m_slopes, "Random slopes: (1 + temp | site)")) |>
+  ggplot() +
+  geom_point(data = slopes, aes(temp, activity), color = "grey60", size = 1.2) +
+  geom_abline(aes(intercept = intercept, slope = slope, color = site), linewidth = 0.8,
+              show.legend = FALSE) +
+  facet_wrap(~model) +
+  scale_color_viridis_d(end = 0.9) +
+  labs(x = "Temperature (°C)", y = "Activity", subtitle = "Simulated data | One line per site")
+```
+
+With random intercepts, all the sites have parallel lines. With random slopes, the lines can have different slopes, and the model estimates the variance of the slopes among sites. Why does it matter?
+
+```{r slopes-se}
+data.frame(
+  model = c("Random intercepts", "Random slopes"),
+  slope = round(c(fixef(m_intercepts)["temp"], fixef(m_slopes)["temp"]), 3),
+  SE = round(c(summary(m_intercepts)$coefficients["temp", "Std. Error"],
+               summary(m_slopes)$coefficients["temp", "Std. Error"]), 3)
+)
+```
+
+Both models estimate a similar average slope, but the model with random intercepts only is **too confident**: it ignores that the effect of temperature varies among sites, and its standard error is too small. If a predictor varies within groups (here, temperature varies within each site), and its effect may differ among groups, a random slope is usually needed to avoid false positives (Schielzeth & Forstmeier 2009).
+
+> Random slopes need data: several observations per group along the gradient, and many groups. With little data, the model may not converge, or it may estimate a correlation between intercepts and slopes of exactly −1 or 1 (a singular fit). In that case, simplify (for example, with uncorrelated intercepts and slopes, `(1 + temp || site)`).
+
+---
+
+# Practical problems
+
+## How many levels does a random effect need?
+
+The model estimates the **variance** of the random effect from its levels. Estimating a variance from 2 or 3 values is very imprecise, and the model often estimates it as zero (a **singular fit**). As a rule of thumb, a random effect needs at least 5 levels, and more is better (Harrison et al. 2018). With fewer levels, two options are:
+
+- Include the grouping variable as a **fixed** effect (when its levels are few and fixed by the design).
+- Use a Bayesian model (lesson 22), where a weakly informative prior on the variance stabilizes the estimate.
+
+Notice that, with fewer than 5 levels, a fixed effect is not always safe either: if the predictor of interest varies at the level of the groups (as the valley among sites), a fixed effect for the groups would be completely confounded with it. Oberpriller et al. (2022) showed with simulations that mixed models still estimate the fixed effects reasonably well with few levels, although the variance itself is poorly estimated and singular fits become common. The lack of replicates is a design problem that no model can fix (see the sampling design lesson).
+
+## Some more decisions
+
+| Problem | What to do |
+|---|---|
+| `boundary (singular) fit` | A variance (or a correlation) was estimated at its limit. Check `VarCorr()`; consider simplifying the random part |
+| The model does not converge | Rescale the predictors (center them), simplify the random part, or try another optimizer |
+| Comparing fixed effects with AIC or likelihood ratio tests | Fit with maximum likelihood (`REML = FALSE`); see the likelihood lesson |
+| Reporting variance components | Use REML (the default), which gives less biased variances |
+| $P$-values | `lmerTest` (Satterthwaite degrees of freedom) or likelihood ratio tests |
+| $R^2$ | Marginal (fixed effects only) and conditional (fixed + random), with `performance::r2()` (Nakagawa & Schielzeth 2013) |
+| Non-normal responses | The same syntax with `glmer()` or `glmmTMB()` (lesson 14) |
+| Spatial or temporal dependence | Random effects capture groups, not distances. See lessons 15 and 19 |
+
+---
+
+# Key ideas
+
+- A fixed effect estimates a parameter for each level. A random effect estimates the variance of a distribution of levels.
+- The choice depends on the question: are the levels of interest by themselves, or a sample of a population?
+- Mixed models do partial pooling: group estimates are shrunk towards the overall mean, more strongly for groups with little information.
+- Random effects make tests of between-group predictors more honest, and tests of within-group predictors more powerful.
+- Nested designs need unique labels (or the `/` syntax), and crossed designs need one term per grouping variable.
+- If the effect of a predictor may vary among groups, consider a random slope.
+- Variances are estimated poorly with few levels: aim for 5 or more.
+
+---
+
+# Proposed Exercises
+
+## Exercise 1: Fixed or random?
+
+Decide whether each variable should be fixed or random, and write the formula of the model:
+
+a) Seed removal in 12 *Eucalyptus* plantations and 12 native forests, with 10 plants per site.
+b) Nest temperature measured every hour during 30 days in 15 nest boxes.
+c) Pollinator visits to 4 cultivars of blueberry, in 6 farms, with all cultivars in each farm.
+d) Body mass of lizards captured in 3 years (2022, 2023, and 2024) in 10 sites, all the sites sampled every year.
+
+## Exercise 2: More or less shrinkage
+
+Repeat the shrinkage simulation with a standard deviation among sites of 15 instead of 6. What happens to the amount of shrinkage, and why? (Hint: look at the formula of $w_j$.)
+
+## Exercise 3: Ignoring the sites
+
+Fit `lm(infestation ~ valley, data = infest)` and compare its $P$-value and degrees of freedom with the mixed model. Which one would you report, and why?
+
+## Exercise 4: Your own design
+
+Write the model of the study that you designed in the sampling design lesson, including its random effects. Are they nested or crossed? How many levels does each random effect have?
+
+---
+
+# Recommended Readings
+
+- **Bolker, B.M. et al.** (2009). Generalized linear mixed models: a practical guide for ecology and evolution. *Trends in Ecology & Evolution*, 24, 127-135.
+- **Harrison, X.A. et al.** (2018). A brief introduction to mixed effects modelling and multi-model inference in ecology. *PeerJ*, 6, e4794.
+- **Schielzeth, H. & Forstmeier, W.** (2009). Conclusions beyond support: overconfident estimates in mixed models. *Behavioral Ecology*, 20, 416-420.
+- **Schielzeth, H. & Nakagawa, S.** (2013). Nested by design: model fitting and interpretation in a mixed model era. *Methods in Ecology and Evolution*, 4, 14-24.
+- **Nakagawa, S. & Schielzeth, H.** (2013). A general and simple method for obtaining R² from generalized linear mixed-effects models. *Methods in Ecology and Evolution*, 4, 133-142.
+- **Oberpriller, J., de Souza Leite, M. & Pichler, M.** (2022). Fixed or random? On the reliability of mixed-effects models for a small number of levels in grouping variables. *Ecology and Evolution*, 12, e9062.
+- **Gelman, A. & Hill, J.** (2007). *Data Analysis Using Regression and Multilevel/Hierarchical Models*. Cambridge University Press.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
