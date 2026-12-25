@@ -84,6 +84,8 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - Likelihood, Information Criteria, and Overfitting (`lessons/English/`)
 
+- Fixed and Random Effects: Nesting, Crossing, and Shrinkage (`lessons/English/`)
+
 - Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
 
 
