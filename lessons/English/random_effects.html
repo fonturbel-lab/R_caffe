@@ -3479,23 +3479,42 @@ a random effect need?</h2>
 effect from its levels. Estimating a variance from 2 or 3 values is very
 imprecise, and the model often estimates it as zero (a <strong>singular
 fit</strong>). As a rule of thumb, a random effect needs at least 5
-levels, and more is better (Harrison et al. 2018). With fewer levels,
-two options are:</p>
+levels, and more is better (Harrison et al. 2018).</p>
+<blockquote>
+<p><strong>The rule of 5 levels applies to random effects, not to fixed
+effects.</strong> A fixed effect can have only two levels if those
+levels are defined by the design: host trees with and without mistletoe,
+native forest and plantation, control and warming. Nobody would treat
+“with mistletoe” and “without mistletoe” as a sample of a population of
+possible levels: they are the comparison that we want to make. What
+matters for a fixed effect is not how many levels it has, but how many
+<strong>independent replicates</strong> each level has. Two levels with
+10 independent sites each make a good design; two levels with one site
+each do not, whatever the model.</p>
+</blockquote>
+<p>When a <strong>grouping</strong> variable (sites, years, regions) has
+fewer than 5 levels, there are three options:</p>
 <ul>
-<li>Include the grouping variable as a <strong>fixed</strong> effect
-(when its levels are few and fixed by the design).</li>
+<li>Include it as a <strong>fixed</strong> effect, when its levels are
+few and fixed by the design (for example, the two years of a short
+study).</li>
+<li>Keep it as a random effect, knowing that its variance will be poorly
+estimated. Oberpriller et al. (2022) showed with simulations that mixed
+models still estimate the other fixed effects reasonably well with few
+levels, although the variance itself is imprecise and singular fits
+become common.</li>
 <li>Use a Bayesian model (lesson 22), where a weakly informative prior
 on the variance stabilizes the estimate.</li>
 </ul>
-<p>Notice that, with fewer than 5 levels, a fixed effect is not always
-safe either: if the predictor of interest varies at the level of the
-groups (as the valley among sites), a fixed effect for the groups would
-be completely confounded with it. Oberpriller et al. (2022) showed with
-simulations that mixed models still estimate the fixed effects
-reasonably well with few levels, although the variance itself is poorly
-estimated and singular fits become common. The lack of replicates is a
-design problem that no model can fix (see the sampling design
-lesson).</p>
+<p>Be careful with the first option when the predictor of interest
+varies <strong>among</strong> the groups. In our cockroach example, the
+valley varies among sites, so a fixed effect of site would be completely
+confounded with the valley, and the valley effect could not be
+estimated. Here, the site must be random, and with only two sites per
+valley the test has very few degrees of freedom. The lack of replicates
+is a design problem that no model can fix: if we want to compare two
+levels, we need several independent replicates of each (see the sampling
+design lesson).</p>
 </div>
 <div id="some-more-decisions" class="section level2" number="7.2">
 <h2><span class="header-section-number">7.2</span> Some more
@@ -3571,8 +3590,10 @@ and tests of within-group predictors more powerful.</li>
 and crossed designs need one term per grouping variable.</li>
 <li>If the effect of a predictor may vary among groups, consider a
 random slope.</li>
-<li>Variances are estimated poorly with few levels: aim for 5 or
-more.</li>
+<li>Variances are estimated poorly with few levels: aim for 5 or more
+levels in a random effect. A fixed effect can have only two levels (with
+and without mistletoe), as long as each level has enough independent
+replicates.</li>
 </ul>
 <hr />
 </div>
