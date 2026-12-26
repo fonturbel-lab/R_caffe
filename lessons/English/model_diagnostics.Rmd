@@ -1,0 +1,667 @@
+---
+title: "Model Diagnostics and Data Problems"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(MASS)        # negative binomial models
+library(car)         # variance inflation factors
+library(DHARMa)      # simulated residuals for GLMs and mixed models
+library(DiagrammeR)  # to draw diagrams
+
+# MASS masks dplyr::select
+select <- dplyr::select
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Checking before believing
+
+Every model makes assumptions. A *P*-value, a confidence interval, or an AIC table is only as good as the assumptions behind it. When the assumptions fail, the model still produces numbers, with many decimals, and it never warns us. **Diagnostics** are the checks we do after fitting a model and before believing its results.
+
+In the previous lessons we chose a model from the question and the data (lesson "How to Choose a Model"), compared models with AIC (lesson "Likelihood, Information Criteria, and Overfitting"), and added random effects for grouped data (lesson "Fixed and Random Effects"). This lesson closes that sequence. We will see:
+
+1. what each model assumes, and which assumptions matter most;
+2. how to read residual plots for linear models and simulated residuals (DHARMa) for GLMs;
+3. outliers, leverage, and influence;
+4. collinearity among predictors;
+5. non-independence left in the residuals;
+6. data problems that start before the model: entry errors and missing data.
+
+The main message: **diagnostics are not a pass/fail exam.** They are a conversation with the model, where we look for patterns that tell us what the model is missing.
+
+# What do models assume?
+
+The assumptions are not equally important. Gelman & Hill (2007) list them in decreasing order of importance, and the order surprises many students, because the one that is tested most often (normality) comes last.
+
+```{r assumptions-table, echo=FALSE}
+assumptions <- data.frame(
+  Rank = 1:5,
+  Assumption = c("Validity",
+                 "Linearity (on the link scale) and additivity",
+                 "Independence of errors",
+                 "Correct variance (equal variance in LM; mean-variance relation in GLM)",
+                 "Distribution of errors (normality in LM)"),
+  `What it means` = c("The data measure what the question asks, for the population we care about",
+                      "The mean of the response follows the shape the model assumes",
+                      "Each residual carries new information, not a copy of its neighbor",
+                      "The spread around the mean is what the model expects",
+                      "Residuals follow the assumed distribution"),
+  `If it fails` = c("Right answer to the wrong question; no test can detect it",
+                    "Biased estimates and wrong predictions",
+                    "Standard errors too small, P-values too optimistic (pseudoreplication)",
+                    "Wrong standard errors; some points get too much weight",
+                    "Mostly harmless for estimates with moderate n; matters for prediction intervals"),
+  check.names = FALSE
+)
+knitr::kable(assumptions)
+```
+
+Two points about this table:
+
+- **Validity cannot be diagnosed from the data.** It is a design problem (see the lesson on sampling design). No residual plot will tell us that we sampled only the sites that were easy to reach.
+- **Normality applies to the residuals, not to the raw response.** This is one of the most common mistakes in student reports.
+
+## Check the residuals, not the raw data
+
+Let's simulate plant heights in two treatments with very different means. Each group is perfectly normal.
+
+```{r raw-vs-resid, fig.height=4}
+set.seed(11)
+two_groups <- data.frame(
+  treatment = rep(c("Control", "Fertilized"), each = 50),
+  height = c(rnorm(50, mean = 10, sd = 2), rnorm(50, mean = 20, sd = 2))
+)
+
+mod_groups <- lm(height ~ treatment, data = two_groups)
+two_groups$residual <- resid(mod_groups)
+
+sw_raw   <- shapiro.test(two_groups$height)$p.value
+sw_resid <- shapiro.test(two_groups$residual)$p.value
+
+p_raw <- ggplot(two_groups, aes(x = height)) +
+  geom_histogram(bins = 25, fill = "#2E86AB", colour = "white") +
+  labs(title = "Raw response (height)",
+       subtitle = sprintf("Shapiro-Wilk P = %s", format(sw_raw, digits = 2)),
+       x = "Height (cm)", y = "Count")
+
+p_res <- ggplot(two_groups, aes(x = residual)) +
+  geom_histogram(bins = 25, fill = "#A23B72", colour = "white") +
+  labs(title = "Residuals of height ~ treatment",
+       subtitle = sprintf("Shapiro-Wilk P = %.2f", sw_resid),
+       x = "Residual (cm)", y = "Count")
+
+p_raw + p_res + plot_annotation(caption = "Simulated data")
+```
+
+The raw heights are bimodal and "fail" the normality test (P = `r format(sw_raw, digits = 2)`). But the model does not assume that heights are normal; it assumes that heights **around their group mean** are normal. The residuals are fine (P = `r sprintf("%.2f", sw_resid)`). Transforming the raw data here would be a mistake.
+
+# Residual plots for linear models
+
+A residual is what the model did not explain: observed minus fitted. If the model is right, the residuals are just noise, with no pattern. Two plots show most problems:
+
+- **Residuals vs. fitted values:** should be a shapeless cloud around zero. A curve means the mean is wrong (linearity); a funnel means the variance is wrong.
+- **Normal Q-Q plot:** points should follow the line. Curved tails mean skewed or heavy-tailed errors.
+
+Let's simulate four datasets, fit the same straight line to all of them, and look at the residuals.
+
+```{r residual-gallery, fig.height=7, fig.width=9}
+set.seed(7)
+n <- 150
+x <- runif(n, 0, 10)
+
+scenarios <- list(
+  "1. Good model"      = 2 + 0.8 * x + rnorm(n, 0, 1.5),
+  "2. Curved mean"     = 2 + 0.12 * x^2 + rnorm(n, 0, 1.5),
+  "3. Funnel"          = 2 + 0.8 * x + rnorm(n, 0, 0.1 + 0.35 * x),
+  "4. Heavy tails"     = 2 + 0.8 * x + rt(n, df = 2)
+)
+
+diag_data <- bind_rows(lapply(names(scenarios), function(s) {
+  fit <- lm(scenarios[[s]] ~ x)
+  r <- rstandard(fit)
+  qq <- qqnorm(r, plot.it = FALSE)
+  data.frame(scenario = s, fitted = fitted(fit), resid = r,
+             theoretical = qq$x, sample = qq$y)
+}))
+
+g_rf <- ggplot(diag_data, aes(x = fitted, y = resid)) +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey50") +
+  geom_point(alpha = 0.5, colour = "#2E86AB") +
+  geom_smooth(method = "loess", se = FALSE, colour = "firebrick", linewidth = 0.8) +
+  facet_wrap(~ scenario, nrow = 1, scales = "free") +
+  labs(x = "Fitted values", y = "Standardized\nresidual",
+       title = "Residuals vs. fitted")
+
+g_qq <- ggplot(diag_data, aes(x = theoretical, y = sample)) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", colour = "grey50") +
+  geom_point(alpha = 0.5, colour = "#A23B72") +
+  facet_wrap(~ scenario, nrow = 1, scales = "free") +
+  labs(x = "Theoretical quantiles", y = "Sample\nquantiles",
+       title = "Normal Q-Q")
+
+g_rf / g_qq + plot_annotation(caption = "Simulated data")
+```
+
+How to read them:
+
+1. **Good model:** a flat cloud and a straight Q-Q line. Small wiggles are normal; do not over-read them.
+2. **Curved mean:** the red smoother draws a U. The model needs a curve (polynomial, GAM in lesson 13) or a different link. Notice that the Q-Q plot looks almost fine: normality tests would not find this problem.
+3. **Funnel:** the spread grows with the fitted values. Typical of counts, sizes, and anything that cannot be negative. Solutions: a GLM with the right family (Poisson, negative binomial, Gamma), a log transformation for continuous data, or modeling the variance (e.g., `glmmTMB` with `dispformula`).
+4. **Heavy tails:** the cloud looks fine but a few points sit far away, and the Q-Q plot bends at both ends. Check those points (Section 6); consider a *t* distribution or robust regression.
+
+In R, `plot(model)` gives these plots (and two more) for any `lm`. The `performance::check_model()` function makes a nicer panel.
+
+## Why formal tests are not enough
+
+Many reports run a Shapiro-Wilk test on the residuals and decide with *P* < 0.05. The problem: the test answers "are the residuals *exactly* normal?", while we want to know "are they normal *enough* for the model to work?". These are different questions, and the gap between them depends on the sample size.
+
+Let's simulate a regression with mildly skewed errors (a Gamma distribution, centered at zero) and record two things for each sample size: how often Shapiro-Wilk rejects normality, and how often the 95% confidence interval of the slope contains the true slope (it should be 95%).
+
+```{r shapiro-sim, fig.height=4.5}
+set.seed(2025)
+sizes <- c(10, 20, 50, 100, 250, 500, 1000)
+n_sims <- 1000
+true_slope <- 0.5
+
+shapiro_sim <- bind_rows(lapply(sizes, function(n) {
+  res <- replicate(n_sims, {
+    x <- runif(n, 0, 10)
+    e <- rgamma(n, shape = 4, rate = 1) - 4   # skewed errors, mean 0
+    y <- 1 + true_slope * x + e
+    fit <- lm(y ~ x)
+    ci <- confint(fit)["x", ]
+    c(reject = shapiro.test(resid(fit))$p.value < 0.05,
+      covered = ci[1] < true_slope & ci[2] > true_slope)
+  })
+  data.frame(n = n,
+             `Shapiro-Wilk rejects normality` = mean(res[1, ]),
+             `95% CI contains the true slope` = mean(res[2, ]),
+             check.names = FALSE)
+}))
+
+shapiro_long <- pivot_longer(shapiro_sim, -n, names_to = "measure", values_to = "proportion")
+
+ggplot(shapiro_long, aes(x = n, y = proportion, colour = measure)) +
+  geom_hline(yintercept = c(0.05, 0.95), linetype = "dotted", colour = "grey50") +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_x_log10(breaks = sizes) +
+  scale_colour_manual(values = c("#2E86AB", "firebrick")) +
+  labs(x = "Sample size (log scale)", y = "Proportion of simulations",
+       colour = NULL, caption = "Simulated data") +
+  theme(legend.position = "top")
+```
+
+```{r shapiro-table, echo=FALSE}
+knitr::kable(shapiro_sim, digits = 3)
+```
+
+The two lines tell different stories. The confidence interval works well at every sample size (coverage between `r sprintf("%.3f", min(shapiro_sim[, 3]))` and `r sprintf("%.3f", max(shapiro_sim[, 3]))`): this amount of skew does not harm the slope estimate. But the verdict of the test depends almost only on the sample size. With n = 10 it rarely detects the skew (rejects in `r round(100 * shapiro_sim[1, 2])`% of simulations); with n = 250 or more it rejects every time, although the model works just as well. **The test measures the sample size as much as the problem.** With very small samples it misses deviations that could matter; with large samples it flags deviations that do not. Use plots and judgment; if you report a test, report it together with the plot. Knief & Forstmeier (2021) and Schielzeth et al. (2020) show the same robustness for linear and mixed models.
+
+# Residuals for GLMs: simulate them
+
+In a GLM, raw residuals are not expected to be normal or to have constant variance. A Poisson count with mean 2 can only be 0, 1, 2, 3...; its residuals form strange stripes, and the variance increases with the mean *by design*. Pearson and deviance residuals help a bit, but are still hard to read for counts and binary data.
+
+The **DHARMa** package (Hartig 2026) solves this with **simulated quantile residuals** (Dunn & Smyth 1996):
+
+1. Simulate many new datasets (default 250) from the fitted model.
+2. For each observation, ask: where does the real value fall among its simulated values? If it is larger than 80% of them, its residual is 0.8.
+3. If the model is right, these residuals are **uniform between 0 and 1**, whatever the family (Poisson, binomial, negative binomial, mixed...).
+
+So we always know what a good model looks like: a flat Q-Q line on the uniform scale and no pattern against the predictions.
+
+## Example: visits of the *monito del monte*
+
+The mistletoe data (lesson 11) include the number of visits by *Dromiciops gliroides* (`dg_visits`) recorded at each of 70 mistletoe plants. Let's model visits as a function of native forest cover within 250 m (`hab250`) and the number of fruits (`crop_size`), first with a Poisson GLM.
+
+```{r mistletoe-data}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+
+mod_pois <- glm(dg_visits ~ hab250 + crop_size, family = poisson, data = mistletoe)
+sim_pois <- simulateResiduals(mod_pois, n = 1000)
+```
+
+```{r dharma-poisson, fig.height=4.5}
+plot(sim_pois)
+```
+
+DHARMa's main plot has two panels. The left one is a Q-Q plot against the uniform distribution, with three tests: **KS** (overall distribution), **dispersion**, and **outliers** (observations outside all simulated values). The right panel plots residuals against the predictions; the quantile lines at 0.25, 0.5, and 0.75 should be flat. Red means a significant deviation.
+
+The Poisson model fails. The counts are much more variable than Poisson allows: `r sum(mistletoe$dg_visits == 0)` of 70 plants had no visits, while a few had up to `r max(mistletoe$dg_visits)`. Two specific tests confirm it:
+
+```{r dharma-tests-pois}
+testDispersion(sim_pois, plot = FALSE)
+testZeroInflation(sim_pois, plot = FALSE)
+```
+
+The dispersion ratio is well above 1 (**overdispersion**) and there are more zeros than Poisson expects. As we saw in the lesson "How to Choose a Model", the first thing to try is a negative binomial, which has an extra parameter for the variance. Only if it still fails, move to zero-inflated models (lesson 12).
+
+```{r dharma-nb, fig.height=4.5}
+mod_nb <- glm.nb(dg_visits ~ hab250 + crop_size, data = mistletoe)
+sim_nb <- simulateResiduals(mod_nb, n = 1000)
+plot(sim_nb)
+```
+
+```{r dharma-tests-nb}
+disp_nb <- testDispersion(sim_nb, plot = FALSE)
+zero_nb <- testZeroInflation(sim_nb, plot = FALSE)
+data.frame(Test = c("Dispersion", "Zero-inflation"),
+           Ratio = round(unname(c(disp_nb$statistic, zero_nb$statistic)), 2),
+           P = round(c(disp_nb$p.value, zero_nb$p.value), 3))
+```
+
+The negative binomial absorbs the extra variance and also the extra zeros: they were not "excess" zeros but the natural consequence of a more variable count. This is common: **apparent zero-inflation is often overdispersion in disguise.**
+
+Two more DHARMa tools are worth knowing:
+
+- `plotResiduals(sim, mistletoe$hum)`: residuals against a predictor **not** in the model. A pattern means that variable should be included (or that the relationship is non-linear).
+- DHARMa works the same way with `lme4`, `glmmTMB`, and `mgcv` models, so it is the default tool for the mixed models of lesson 14.
+
+# Outliers, leverage, and influence
+
+Three words that are often used as synonyms but mean different things:
+
+- An **outlier** has a large residual: the model predicts it badly (a point far from the line, vertically).
+- A point with high **leverage** has an unusual value of the predictors (a point far from the others, horizontally). It *can* move the line, but only if it does not follow it.
+- An **influential** point is one that changes the results when removed. Influence needs both: a large residual *and* some leverage. **Cook's distance** measures it (Cook 1977).
+
+## Example: science scores and income
+
+The UN data (lesson 13) contain the mean PISA science score (`Overall`) and an income index (`Income`, part of the Human Development Index) for several countries. Let's fit a simple regression.
+
+```{r un-data}
+un <- read.csv("../../data/13_UN_data.csv")
+mod_un <- lm(Overall ~ Income, data = un)
+
+un_fit <- un[!is.na(un$Overall) & !is.na(un$Income), ]
+un_fit$cook     <- cooks.distance(mod_un)
+un_fit$leverage <- hatvalues(mod_un)
+un_fit$stud_res <- rstudent(mod_un)
+
+un_fit %>%
+  arrange(desc(cook)) %>%
+  select(Country, Overall, Income, stud_res, leverage, cook) %>%
+  head(4) %>%
+  mutate(across(c(stud_res, leverage, cook), ~ round(.x, 2)))
+```
+
+```{r un-plots, fig.height=5, fig.width=10}
+labelled <- c("Qatar", "Kyrgyz Republic")
+mod_un_noQ <- lm(Overall ~ Income, data = subset(un_fit, Country != "Qatar"))
+
+p_scatter <- ggplot(un_fit, aes(x = Income, y = Overall)) +
+  geom_abline(intercept = coef(mod_un)[1], slope = coef(mod_un)[2],
+              colour = "#2E86AB", linewidth = 1) +
+  geom_abline(intercept = coef(mod_un_noQ)[1], slope = coef(mod_un_noQ)[2],
+              colour = "#A23B72", linewidth = 1, linetype = "dashed") +
+  geom_point(aes(colour = Country %in% labelled), size = 2.3) +
+  geom_text(data = subset(un_fit, Country %in% labelled),
+            aes(label = Country), hjust = c(-0.1, 1.1), vjust = -0.7, size = 3.8) +
+  scale_colour_manual(values = c("grey40", "firebrick"), guide = "none") +
+  labs(x = "Income index", y = "PISA science score",
+       title = "Regression lines",
+       subtitle = "Solid: all countries; dashed: without Qatar")
+
+p_cook <- ggplot(un_fit, aes(x = leverage, y = stud_res, size = cook)) +
+  geom_hline(yintercept = c(-2, 2), linetype = "dotted", colour = "grey50") +
+  geom_point(aes(colour = Country %in% labelled), alpha = 0.8) +
+  geom_text(data = subset(un_fit, Country %in% labelled),
+            aes(label = Country), size = 3.8, hjust = c(1.15, -0.5), vjust = 0.5) +
+  scale_colour_manual(values = c("grey40", "firebrick"), guide = "none") +
+  scale_size_continuous(range = c(1.5, 9), name = "Cook's D") +
+  labs(x = "Leverage", y = "Studentized residual",
+       title = "Influence",
+       subtitle = "Point size = Cook's distance") +
+  theme(legend.position = "bottom")
+
+p_scatter + p_cook
+```
+
+The two highlighted countries are different cases:
+
+- **Qatar** has a moderate leverage (`r sprintf("%.2f", un_fit$leverage[un_fit$Country == "Qatar"])`) but a huge residual (`r sprintf("%.1f", un_fit$stud_res[un_fit$Country == "Qatar"])` standard deviations): a high income and a low score. Its Cook's distance is `r sprintf("%.2f", un_fit$cook[un_fit$Country == "Qatar"])`, `r round(sort(un_fit$cook, decreasing = TRUE)[1] / sort(un_fit$cook, decreasing = TRUE)[2])` times larger than the next country. It is influential: without Qatar, the slope goes from `r round(coef(mod_un)[2])` to `r round(coef(mod_un_noQ)[2])` and R² from `r sprintf("%.2f", summary(mod_un)$r.squared)` to `r sprintf("%.2f", summary(mod_un_noQ)$r.squared)`.
+- **Kyrgyz Republic** has the highest leverage (`r sprintf("%.2f", un_fit$leverage[un_fit$Country == "Kyrgyz Republic"])`, the lowest income) but it sits close to the line, so it is not influential.
+
+## What to do with an influential point
+
+This is the important part. **An influential point is not an error, and being influential is not a reason to delete it.**
+
+1. **Check if it is an error.** Typo, wrong unit, wrong plot code? If it is an error you can prove, correct it (or remove it and say so).
+2. **If it is real, it is information.** Qatar is not a mistake: its income comes largely from natural resources, and income alone does not predict educational outcomes there. The outlier is telling us that the model is missing a variable, or that the relationship is not the same everywhere.
+3. **Report the analysis with and without it**, so readers can judge how much the conclusion depends on one observation. Here the conclusion (score increases with income) holds in both cases; only the strength changes.
+4. **Consider a model that is less sensitive to extreme values:** robust regression (`MASS::rlm`), a heavier-tailed distribution, or a rank-based method.
+
+Never remove points until the *P*-value looks nice. That is data dredging, even when each removal looks reasonable on its own.
+
+# Collinearity
+
+Two predictors are **collinear** when they carry almost the same information. The model then cannot tell which one is responsible for the effect, and the standard errors inflate. In ecology, collinearity is everywhere: temperature and elevation, habitat cover at different scales, body length and body mass.
+
+## Example: flowers and fruits
+
+In the mistletoe data, the number of fruits (`crop_size`) is basically the number of flowers times the fruit set. The two variables are almost the same thing:
+
+```{r collinear-cor}
+cor_ff <- cor(mistletoe$flowers, mistletoe$crop_size)
+cor_ff
+```
+
+Let's go back to the negative binomial model for the visits of the *monito del monte* (`dg_visits ~ hab250 + crop_size`) and add the number of flowers.
+
+```{r collinear-models}
+mod_both <- glm.nb(dg_visits ~ hab250 + crop_size + flowers, data = mistletoe)
+
+coef_table <- rbind(
+  data.frame(Model = "hab250 + crop_size", Term = c("hab250", "crop_size"),
+             summary(mod_nb)$coefficients[2:3, ], check.names = FALSE),
+  data.frame(Model = "hab250 + crop_size + flowers", Term = c("hab250", "crop_size", "flowers"),
+             summary(mod_both)$coefficients[2:4, ], check.names = FALSE)
+)
+rownames(coef_table) <- NULL
+coef_table$`Pr(>|z|)` <- sprintf("%.3f", coef_table$`Pr(>|z|)`)
+coef_table %>% mutate(across(where(is.numeric), ~ signif(.x, 3)))
+
+vif(mod_both)
+```
+
+Adding flowers changes the crop size coefficient completely. Its standard error is `r sprintf("%.1f", summary(mod_both)$coefficients["crop_size", 2] / summary(mod_nb)$coefficients["crop_size", 2])` times larger, and its sign flips from negative to positive. Should we conclude that fruits now attract the *monito* and flowers repel it? No. The model is splitting one weak effect between two near-identical variables, and the split is arbitrary: a small change in the data could reverse it again. Notice also what did **not** change: the habitat effect (`hab250`) has the same estimate and standard error in both models, and a VIF of `r sprintf("%.1f", vif(mod_both)["hab250"])`. Collinearity only damages the coefficients of the collinear variables.
+
+The **variance inflation factor** (VIF) measures how much collinearity inflates the variance of each coefficient:
+
+$$
+\text{VIF}_j = \frac{1}{1 - R^2_j}
+$$
+
+where $R^2_j$ comes from regressing predictor $j$ on all the other predictors. A VIF of `r sprintf("%.1f", vif(mod_both)["crop_size"])` for crop size means its variance is `r sprintf("%.1f", vif(mod_both)["crop_size"])` times larger (and its standard error $\sqrt{`r sprintf("%.1f", vif(mod_both)["crop_size"])`} = `r sprintf("%.1f", sqrt(vif(mod_both)["crop_size"]))`$ times larger) than with uncorrelated predictors. Common thresholds are 3 (strict; Zuur et al. 2010) to 10 (lenient). Dormann et al. (2013) found that problems start at |r| > 0.7 between predictors.
+
+## Dealing with collinearity
+
+- **Choose one variable per concept**, based on biology, not on which one gives the lowest *P*-value. Here, crop size is the closer cause of visits (the *monito* eats fruits, not flowers).
+- **Combine** correlated variables into one (an index, or a PCA axis as in lesson 17), if the combination has a clear meaning.
+- **Ask a different question.** Fruit set (fruits per flower) is not collinear with flowers and has its own meaning.
+- **Do not worry about collinearity** among control variables you do not interpret, or between a variable and its own polynomial or interaction terms (centering helps).
+
+Remember also the causal lesson: choosing which variables enter the model is a causal decision. Collinearity tells us that the data cannot separate two effects; the DAG tells us which effect we want.
+
+# Independence: patterns left in the residuals
+
+Non-independence is the most serious problem after validity, and it is a design problem first (lesson "Sampling and Experimental Design"). But even with a good design, residuals can be correlated in **space** (nearby plants are similar), **time** (consecutive weeks are similar), or **groups** (plants in the same site). If the model ignores it, standard errors are too small.
+
+How to check:
+
+- **Groups:** plot residuals by group (boxplots). If some groups are all positive and others all negative, add the group as a random effect (lesson "Fixed and Random Effects").
+- **Time:** plot residuals against time and use the autocorrelation function, `acf(resid(model))` (lesson 19), or `DHARMa::testTemporalAutocorrelation()`.
+- **Space:** map the residuals, or test with Moran's I, `DHARMa::testSpatialAutocorrelation()` (lesson 15).
+
+The mistletoe plants have UTM coordinates, and two plants share the same coordinates. Moran's I needs distances greater than zero, so first we combine the residuals of plants at the same location:
+
+```{r spatial-test}
+location <- paste(mistletoe$UTM_E, mistletoe$UTM_N)
+sim_nb_loc <- recalculateResiduals(sim_nb, group = location)
+
+coords <- mistletoe %>%
+  group_by(location = location) %>%
+  summarise(x = mean(UTM_E), y = mean(UTM_N))   # same (sorted) order as the groups
+
+moran <- testSpatialAutocorrelation(sim_nb_loc, x = coords$x, y = coords$y, plot = FALSE)
+moran
+```
+
+The observed Moran's I (`r sprintf("%.2f", moran$statistic[1])`) is slightly positive and not significant (P = `r sprintf("%.2f", moran$p.value)`). With `r nrow(coords)` locations the test has limited power, so the honest summary is "no clear evidence of spatial autocorrelation", not "the residuals are independent". If it were significant, the options would be a random effect for the area, a spatial correlation structure (lesson 15), or adding the spatial variable that causes the pattern.
+
+# Data problems before the model
+
+Many problems that appear in the residuals were already in the data. Zuur et al. (2010) proposed a **data exploration protocol** before fitting any model; the essentials are below.
+
+## Entry errors
+
+Typos are common and some are very influential (a crop size of 1500 instead of 150). Plots catch them better than tables. A **Cleveland dot plot** shows each value in the order it appears in the file, so isolated points stand out.
+
+Let's take a copy of the mistletoe data and introduce a typo on purpose.
+
+```{r typo, fig.height=3.5}
+mistletoe_typo <- mistletoe
+mistletoe_typo$crop_size[40] <- mistletoe_typo$crop_size[40] * 10   # extra zero
+
+ggplot(mistletoe_typo, aes(x = crop_size, y = seq_along(crop_size))) +
+  geom_point(colour = "#2E86AB", size = 2) +
+  geom_point(data = mistletoe_typo[40, ], aes(y = 40), colour = "firebrick", size = 3) +
+  labs(x = "Crop size (fruits)", y = "Order in the file",
+       title = "Cleveland dot plot: the typo stands out",
+       caption = "Real data with one simulated typo (row 40)")
+```
+
+Besides plots, write down **rules that must be true** and check them in code. They document what you know about the data and catch errors automatically when the dataset is updated:
+
+```{r validity-rules}
+checks <- with(mistletoe, c(
+  "Fruit set between 0 and 1"       = all(fruit_set >= 0 & fruit_set <= 1),
+  "Removal between 0 and 1"         = all(removal >= 0 & removal <= 1),
+  "Germination between 0 and 1"     = all(germ >= 0 & germ <= 1),
+  "Fruits never exceed flowers"     = all(crop_size <= flowers),
+  "Visits are non-negative integers" = all(dg_visits >= 0 & dg_visits %% 1 == 0),
+  "No missing values"               = !anyNA(mistletoe)
+))
+data.frame(Rule = names(checks), OK = checks, row.names = NULL)
+```
+
+The real mistletoe data pass all the rules. With the typo copy, the rule "fruits never exceed flowers" would fail.
+
+## Missing data
+
+R removes rows with missing values silently. `lm()` and `glm()` use only the **complete cases** for the variables in the model, so each model can use a different set of rows. The UN data have missing values in several columns:
+
+```{r missing-count}
+colSums(is.na(un[, -1]))
+```
+
+```{r missing-models}
+mod_m1 <- lm(Overall ~ Income, data = un)
+mod_m2 <- lm(Overall ~ Income + Edu, data = un)
+c(rows_in_data = nrow(un), model_1 = nobs(mod_m1), model_2 = nobs(mod_m2))
+```
+
+The two models use different data. Their AIC values are not comparable (AIC compares models fitted to the **same** observations), and R would only warn us if we used `anova()`. Before comparing models, fit them all to the same subset:
+
+```{r missing-subset}
+un_complete <- na.omit(un[, c("Country", "Overall", "Income", "Edu")])
+mod_m1c <- lm(Overall ~ Income, data = un_complete)
+mod_m2c <- lm(Overall ~ Income + Edu, data = un_complete)
+AIC(mod_m1c, mod_m2c)
+```
+
+Dropping incomplete rows is safe only if the reason for the missing values has nothing to do with the values themselves. Rubin's three mechanisms make this precise:
+
+```{r missing-table, echo=FALSE}
+mechanisms <- data.frame(
+  Mechanism = c("MCAR: missing completely at random",
+                "MAR: missing at random",
+                "MNAR: missing not at random"),
+  Example = c("A datalogger battery fails on random days",
+              "Small plants are measured less often, and plant size is in the data",
+              "Plants that died (low growth) cannot be measured at the end"),
+  `Complete-case analysis` = c("Unbiased, but less power",
+                               "Can be biased; fixable with multiple imputation or by including the cause in the model",
+                               "Biased; no statistical fix, only design or sensitivity analysis"),
+  check.names = FALSE
+)
+knitr::kable(mechanisms)
+```
+
+A small simulation shows why MNAR matters. Let's measure the growth of 200 plants and lose some of them, either at random (MCAR) or more often when growth is low (MNAR), and estimate the mean growth from the plants that remain.
+
+```{r missing-sim, fig.height=4}
+set.seed(2025)
+true_mean <- 10
+mnar_sim <- replicate(2000, {
+  growth <- rnorm(200, mean = true_mean, sd = 3)
+  lost_mcar <- runif(200) < 0.3                               # 30% lost at random
+  lost_mnar <- runif(200) < plogis(-1 - 0.8 * (growth - true_mean))  # low growth lost more
+  c(MCAR = mean(growth[!lost_mcar]), MNAR = mean(growth[!lost_mnar]))
+})
+
+mnar_long <- data.frame(t(mnar_sim)) %>%
+  pivot_longer(everything(), names_to = "mechanism", values_to = "estimate")
+
+ggplot(mnar_long, aes(x = estimate, fill = mechanism)) +
+  geom_density(alpha = 0.6, colour = NA) +
+  geom_vline(xintercept = true_mean, linetype = "dashed") +
+  scale_fill_manual(values = c("#2E86AB", "firebrick")) +
+  labs(x = "Estimated mean growth (complete cases)", y = "Density",
+       fill = NULL, caption = "Simulated data; dashed line = true mean")
+```
+
+With MCAR, the estimates are centered on the true mean (average `r sprintf("%.2f", mean(mnar_sim["MCAR", ]))`). With MNAR they are all too high (average `r sprintf("%.2f", mean(mnar_sim["MNAR", ]))`), and collecting more plants would not help: we would only be more confident about the wrong number. Nakagawa & Freckleton (2008) review how to handle missing data in ecology; the `mice` package does multiple imputation for the MAR case.
+
+**Practical rules:** always report how many observations each model used, explain why data are missing, and never replace missing values with zeros or with the mean.
+
+# A diagnostic workflow
+
+```{r workflow, echo=FALSE, fig.height=6}
+grViz("
+digraph workflow {
+  graph [rankdir = TB, fontname = Helvetica, nodesep = 0.5, ranksep = 0.45]
+  node  [shape = box, style = 'rounded,filled', fontname = Helvetica, fontsize = 13,
+         fillcolor = '#EAF3F8', color = '#2E86AB', penwidth = 1.5]
+  edge  [color = 'grey40', fontname = Helvetica, fontsize = 11]
+
+  explore [label = 'Explore and validate the data\\n(dot plots, rules, missing values)']
+  fit     [label = 'Fit the model chosen\\nfrom the question and design']
+  resid   [label = 'Check residuals\\n(plot(lm) or DHARMa)']
+  extra   [label = 'Check influence, collinearity,\\nand independence']
+  ok      [label = 'Problems?', shape = diamond, fillcolor = '#FDF0DC', color = '#F2A541']
+  fix     [label = 'Diagnose the cause and change\\nthe model (not the data)', fillcolor = '#F6E6EF', color = '#A23B72']
+  report  [label = 'Interpret and report\\n(including the checks)', fillcolor = '#E8F4EA', color = 'forestgreen']
+
+  explore -> fit -> resid -> extra -> ok
+  ok -> report [label = '  no']
+  fix -> ok    [label = 'yes', dir = back]
+  fit -> fix   [dir = back]
+  {rank = same; fix; ok}
+}
+")
+```
+
+The arrow goes back to the **model**, not to the data: when diagnostics show a problem, we change the family, the link, the predictors, the random effects, or the variance structure. We change the data only to correct proven errors.
+
+The table below summarizes the most common symptoms and remedies.
+
+```{r symptoms-table, echo=FALSE}
+symptoms <- data.frame(
+  Problem = c("Non-linearity", "Unequal variance", "Non-normal errors",
+              "Overdispersion (counts)", "Excess zeros", "Influential point",
+              "Collinearity", "Correlated residuals", "Missing data"),
+  Symptom = c("Curve in residuals vs. fitted",
+              "Funnel in residuals vs. fitted",
+              "Bent Q-Q plot",
+              "DHARMa dispersion test; residual deviance >> df",
+              "DHARMa zero-inflation test",
+              "Large Cook's distance",
+              "VIF > 3-10; unstable or 'flipped' coefficients",
+              "Residuals cluster by group, time, or space",
+              "Different nobs() across models"),
+  `First remedies` = c("Polynomial, GAM (lesson 13), different link",
+                       "GLM with the right family; log transform; model the variance",
+                       "Usually ignore if n is moderate; check outliers; other family",
+                       "Negative binomial; observation-level random effect",
+                       "Negative binomial first; then zero-inflated or hurdle (lesson 12)",
+                       "Check for errors; report with and without; robust methods",
+                       "One variable per concept; combine; rethink the question",
+                       "Random effects (lesson 14); correlation structures (lessons 15, 19)",
+                       "Same subset for comparisons; multiple imputation if MAR"),
+  check.names = FALSE
+)
+knitr::kable(symptoms)
+```
+
+# Key ideas
+
+- Diagnostics check assumptions after fitting a model and before believing it. They are a conversation with the model, not a pass/fail test.
+- Assumptions differ in importance: validity, linearity, and independence matter most; normality of the residuals matters least.
+- Normality refers to the residuals, never to the raw response.
+- Plots are more informative than tests. Normality tests miss problems with small samples and flag harmless deviations with large ones.
+- For GLMs and mixed models, use simulated quantile residuals (DHARMa): if the model is right, they are uniform.
+- Apparent zero-inflation is often overdispersion; try a negative binomial first.
+- Outliers have large residuals, leverage points have unusual predictors, and influential points change the results. Influence alone is never a reason to delete a point.
+- Collinear predictors share information that the model cannot split; choose variables by biology, not by *P*-values.
+- R silently drops incomplete rows: models with different numbers of observations cannot be compared with AIC, and data missing for a reason (MNAR) bias the results.
+- When diagnostics find a problem, change the model, not the data.
+
+# Proposed Exercises
+
+## Exercise 1: Reading residual plots
+
+Simulate a dataset where the response is a count that increases with a predictor (e.g., `rpois(100, exp(0.5 + 0.2 * x))`). Fit a linear model (`lm`) and a Poisson GLM. Compare `plot(lm_model)` with the DHARMa plot of the GLM. Which problems does the linear model show, and which of the four scenarios of Section 4 does it resemble?
+
+## Exercise 2: The monito del monte, continued
+
+Using the mistletoe data, fit the negative binomial model for `dg_visits` and use `plotResiduals()` to plot its residuals against `temp`, `hum`, and `hab50`. Do any of these variables show a pattern? Before adding them to the model, check their correlation with `hab250`. What would you do?
+
+## Exercise 3: Qatar
+
+Fit `Overall ~ Income` with the UN data using robust regression, `MASS::rlm()`. Compare the slope with the ordinary regression with and without Qatar. Then add `Edu` as a second predictor (fitting all models to the same subset). Is Qatar still influential?
+
+## Exercise 4: Missing data on purpose
+
+Take the mistletoe data and remove 30% of the `dg_visits` values in two ways: at random, and preferentially in plants with many visits. Refit the negative binomial model each time (repeat 500 times) and compare the estimates of the `hab250` effect with the estimate from the complete data. Which mechanism biases the results?
+
+# Recommended Readings
+
+- **Zuur, A.F., Ieno, E.N. & Elphick, C.S.** (2010). A protocol for data exploration to avoid common statistical problems. *Methods in Ecology and Evolution*, 1, 3-14.
+- **Zuur, A.F. & Ieno, E.N.** (2016). A protocol for conducting and presenting results of regression-type analyses. *Methods in Ecology and Evolution*, 7, 636-645.
+- **Gelman, A. & Hill, J.** (2007). *Data Analysis Using Regression and Multilevel/Hierarchical Models*. Cambridge University Press. (Chapter 3.6: assumptions and diagnostics.)
+- **Dunn, P.K. & Smyth, G.K.** (1996). Randomized quantile residuals. *Journal of Computational and Graphical Statistics*, 5, 236-244.
+- **Hartig, F.** (2026). DHARMa: Residual diagnostics for hierarchical (multi-level/mixed) regression models. R package version 0.5.1. https://doi.org/10.32614/CRAN.package.DHARMa
+- **Cook, R.D.** (1977). Detection of influential observation in linear regression. *Technometrics*, 19, 15-18.
+- **Dormann, C.F. et al.** (2013). Collinearity: a review of methods to deal with it and a simulation study evaluating their performance. *Ecography*, 36, 27-46.
+- **Nakagawa, S. & Freckleton, R.P.** (2008). Missing inaction: the dangers of ignoring missing data. *Trends in Ecology & Evolution*, 23, 592-596.
+- **Schielzeth, H. et al.** (2020). Robustness of linear mixed-effects models to violations of distributional assumptions. *Methods in Ecology and Evolution*, 11, 1141-1152.
+- **Knief, U. & Forstmeier, W.** (2021). Violating the normality assumption may be the lesser of two evils. *Behavior Research Methods*, 53, 2576-2590.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
