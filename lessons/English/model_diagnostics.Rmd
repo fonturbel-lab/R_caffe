@@ -369,7 +369,7 @@ The two highlighted countries are different cases:
 This is the important part. **An influential point is not an error, and being influential is not a reason to delete it.**
 
 1. **Check if it is an error.** Typo, wrong unit, wrong plot code? If it is an error you can prove, correct it (or remove it and say so).
-2. **If it is real, it is information.** Qatar is not a mistake: its income comes largely from natural resources, and income alone does not predict educational outcomes there. The outlier is telling us that the model is missing a variable, or that the relationship is not the same everywhere.
+2. **If it is real, it is information.** Qatar is not a mistake: its income comes largely from petroleum (oil and gas), and income alone does not predict educational outcomes there. The outlier is telling us that the model is missing a variable, or that the relationship is not the same everywhere.
 3. **Report the analysis with and without it**, so readers can judge how much the conclusion depends on one observation. Here the conclusion (score increases with income) holds in both cases; only the strength changes.
 4. **Consider a model that is less sensitive to extreme values:** robust regression (`MASS::rlm`), a heavier-tailed distribution, or a rank-based method.
 
@@ -384,9 +384,12 @@ Two predictors are **collinear** when they carry almost the same information. Th
 In the mistletoe data, the number of fruits (`crop_size`) is basically the number of flowers times the fruit set. The two variables are almost the same thing:
 
 ```{r collinear-cor}
-cor_ff <- cor(mistletoe$flowers, mistletoe$crop_size)
-cor_ff
+cor_test_ff <- cor.test(mistletoe$flowers, mistletoe$crop_size)
+cor_test_ff
+cor_ff <- unname(cor_test_ff$estimate)
 ```
+
+The correlation is r = `r sprintf("%.2f", cor_ff)` (95% CI `r sprintf("%.2f", cor_test_ff$conf.int[1])` to `r sprintf("%.2f", cor_test_ff$conf.int[2])`). Notice that the test is not the point here: a significant correlation only says that r is not zero. What matters for collinearity is the **size** of r, because it tells how much of one variable is already contained in the other.
 
 Let's go back to the negative binomial model for the visits of the *monito del monte* (`dg_visits ~ hab250 + crop_size`) and add the number of flowers.
 
@@ -415,6 +418,38 @@ $$
 $$
 
 where $R^2_j$ comes from regressing predictor $j$ on all the other predictors. A VIF of `r sprintf("%.1f", vif(mod_both)["crop_size"])` for crop size means its variance is `r sprintf("%.1f", vif(mod_both)["crop_size"])` times larger (and its standard error $\sqrt{`r sprintf("%.1f", vif(mod_both)["crop_size"])`} = `r sprintf("%.1f", sqrt(vif(mod_both)["crop_size"]))`$ times larger) than with uncorrelated predictors. Common thresholds are 3 (strict; Zuur et al. 2010) to 10 (lenient). Dormann et al. (2013) found that problems start at |r| > 0.7 between predictors.
+
+## From correlation to VIF
+
+With only two predictors, $R^2_j$ is simply the squared correlation between them, so $\text{VIF} = 1 / (1 - r^2)$. This explains why moderate correlations are harmless and very high ones are not: the VIF grows slowly at first and then explodes as r approaches 1.
+
+```{r r-to-vif}
+r_values <- c(0.3, 0.5, 0.7, 0.8, 0.9, 0.95, 0.99)
+data.frame(r = r_values,
+           `Shared variance (r²)` = round(r_values^2, 2),
+           VIF = round(1 / (1 - r_values^2), 1),
+           `SE inflation (√VIF)` = round(sqrt(1 / (1 - r_values^2)), 1),
+           check.names = FALSE)
+```
+
+For flowers and crop size, r = `r sprintf("%.2f", cor_ff)` gives an expected VIF of `r sprintf("%.1f", 1 / (1 - cor_ff^2))`. The value from `vif()` (`r sprintf("%.1f", vif(mod_both)["crop_size"])`) is a bit different because, in a GLM, it is computed from the covariance of the estimated coefficients, where observations are weighted by the model; and with three predictors, hab250 also enters $R^2_j$ (very little here).
+
+**Derived variables** are the most common source of extreme collinearity, because one is calculated from the other. Crop size is flowers times fruit set. In forest ecology, the basal area of a tree is calculated from its diameter at breast height (DBH), $\text{BA} = \pi (\text{DBH}/2)^2$. The relationship is not linear, but within the range of a real forest it is almost a straight line:
+
+```{r dbh-ba, fig.height=3.8, fig.width=6}
+set.seed(2025)
+trees <- data.frame(dbh = runif(100, 10, 80))      # cm
+trees$basal_area <- pi * (trees$dbh / 200)^2       # m²
+r_dbh <- cor(trees$dbh, trees$basal_area)
+
+ggplot(trees, aes(x = dbh, y = basal_area)) +
+  geom_point(colour = "#2E86AB", size = 2) +
+  labs(x = "DBH (cm)", y = expression("Basal area (m"^2*")"),
+       subtitle = sprintf("r = %.3f; VIF = %.0f", r_dbh, 1 / (1 - r_dbh^2)),
+       caption = "Simulated data")
+```
+
+DBH and basal area have r = `r sprintf("%.3f", r_dbh)` and a VIF of `r round(1 / (1 - r_dbh^2))`: a model with both cannot separate them, although they are not the same number. The same happens with body length and mass, or with the same variable measured at nested scales (e.g., native habitat cover within 100 and 250 m, r = `r sprintf("%.2f", cor(mistletoe$hab100, mistletoe$hab250))` in the mistletoe data). Before fitting a model, ask for each pair of predictors: was one calculated from the other, or do both measure the same thing? If so, choose one.
 
 ## Dealing with collinearity
 
