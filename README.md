@@ -86,6 +86,8 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - Fixed and Random Effects: Nesting, Crossing, and Shrinkage (`lessons/English/`)
 
+- Model Diagnostics and Data Problems (`lessons/English/`)
+
 - Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
 
 
