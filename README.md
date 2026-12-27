@@ -88,6 +88,8 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - Model Diagnostics and Data Problems (`lessons/English/`)
 
+- Bayesian Thinking: Priors, Posteriors, and Credible Intervals (`lessons/English/`)
+
 - Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
 
 
