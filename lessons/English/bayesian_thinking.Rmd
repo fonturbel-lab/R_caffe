@@ -51,7 +51,7 @@ set.seed(2025)
 
 # Why a lesson without code?
 
-Lesson 22 and the lesson "Building Bayesian Models with brms" show how to fit Bayesian models. This lesson is about the **ideas** behind them: what a prior is, what a posterior means, how to read a credible interval, and why Bayesian models sometimes behave better than their frequentist versions. The code that makes the figures is hidden (click on "Code" to see it), and it uses only basic R: every calculation here can be done with a few lines and no special software.
+Lesson 22 and the lesson "Building Bayesian Models with brms" show how to fit Bayesian models. This lesson is about the **ideas** behind them: what a prior is, what a posterior means, how to read a credible interval, and why Bayesian models sometimes behave better than their frequentist versions. The code that makes the figures is hidden (click on "Code" if you want to see it), and it uses only basic R: every calculation here can be done with a few lines and no special software.
 
 Understanding these ideas first makes the software much less mysterious. When `brms` prints a posterior mean, a 95% credible interval, and an Rhat value, you should know what each of them means and why it is there.
 
