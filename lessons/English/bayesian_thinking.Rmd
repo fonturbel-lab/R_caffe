@@ -80,7 +80,7 @@ approaches <- data.frame(
 knitr::kable(approaches)
 ```
 
-Neither approach is "right". With enough data and reasonable priors they usually agree. They differ in what they let us say, and in how they behave when data are scarce.
+Neither approach is "right" or "better". With enough data and reasonable priors they usually agree. They differ in what they let us say, and in how they behave when data are scarce.
 
 # Bayes' theorem as a learning rule
 
