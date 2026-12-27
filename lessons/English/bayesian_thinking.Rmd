@@ -1,0 +1,512 @@
+---
+title: "Bayesian Thinking: Priors, Posteriors, and Credible Intervals"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: hide
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries (no Bayesian software needed for this lesson)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# Why a lesson without code?
+
+Lesson 22 and the lesson "Building Bayesian Models with brms" show how to fit Bayesian models. This lesson is about the **ideas** behind them: what a prior is, what a posterior means, how to read a credible interval, and why Bayesian models sometimes behave better than their frequentist versions. The code that makes the figures is hidden (click on "Code" to see it), and it uses only basic R: every calculation here can be done with a few lines and no special software.
+
+Understanding these ideas first makes the software much less mysterious. When `brms` prints a posterior mean, a 95% credible interval, and an Rhat value, you should know what each of them means and why it is there.
+
+# Two ways of asking the question
+
+In the lesson "Hypothesis Testing and Statistical Inference" we saw that a *P*-value is the probability of data at least as extreme as ours **if the null hypothesis were true**. Students (and many researchers) often read it backwards, as "the probability that the null hypothesis is true". That backwards question is exactly what Bayesian statistics answers.
+
+```{r two-approaches, echo=FALSE}
+approaches <- data.frame(
+  ` ` = c("Question", "Parameters are...", "Probability describes...",
+          "Main output", "Interval", "Uses previous knowledge?"),
+  Frequentist = c("How surprising are my data if the hypothesis were true?",
+                  "Fixed unknown values",
+                  "The long-run frequency of the data in repeated samples",
+                  "Estimate, standard error, P-value",
+                  "Confidence interval: 95% of intervals built this way contain the true value",
+                  "Not formally (only through the design and the choice of model)"),
+  Bayesian = c("How plausible is each value of the parameter, given my data?",
+               "Uncertain quantities with a probability distribution",
+               "Our uncertainty about the parameters",
+               "The posterior distribution of each parameter",
+               "Credible interval: the parameter is in this interval with 95% probability",
+               "Yes, explicitly, through the prior"),
+  check.names = FALSE
+)
+knitr::kable(approaches)
+```
+
+Neither approach is "right". With enough data and reasonable priors they usually agree. They differ in what they let us say, and in how they behave when data are scarce.
+
+# Bayes' theorem as a learning rule
+
+Bayes' theorem (see the lesson "Probability Theory, Distributions, and Summary Statistics") for a parameter $\theta$ and data $y$ is:
+
+$$
+\underbrace{p(\theta \mid y)}_{\text{posterior}} = \frac{\overbrace{p(y \mid \theta)}^{\text{likelihood}} \times \overbrace{p(\theta)}^{\text{prior}}}{\underbrace{p(y)}_{\text{evidence}}}
+$$
+
+In words:
+
+- The **prior** $p(\theta)$ describes what we believe about $\theta$ before seeing the data.
+- The **likelihood** $p(y \mid \theta)$ is the same function we met in the lesson "Likelihood, Information Criteria, and Overfitting": how probable the observed data are for each value of $\theta$.
+- The **posterior** $p(\theta \mid y)$ is what we believe after seeing the data.
+- The **evidence** $p(y)$ is only a constant that makes the posterior add up to 1. For most purposes we can ignore it and write:
+
+$$
+\text{posterior} \propto \text{likelihood} \times \text{prior}
+$$
+
+The posterior is a **compromise** between the prior and the data, and the data pull harder the more data we have.
+
+## Example: mistletoe seedlings
+
+In the mistletoe data (lesson 11), the number of mistletoe seedlings (`seedling`) was recorded for each of 70 *Tristerix corymbosus* plants. Let's ask: what proportion of plants ($\theta$) have at least one seedling?
+
+```{r seedling-data}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mistletoe$has_seedling <- mistletoe$seedling > 0
+
+n_plants <- nrow(mistletoe)
+n_yes <- sum(mistletoe$has_seedling)
+c(plants = n_plants, with_seedlings = n_yes)
+```
+
+`r n_yes` of `r n_plants` plants had seedlings. For a proportion, a convenient prior is the **Beta distribution**, $\text{Beta}(a, b)$. It has a very intuitive reading: it works as if we had already seen about $a - 1$ "successes" and $b - 1$ "failures" before collecting our data. And with a binomial likelihood, the posterior is also a Beta, obtained by just adding the counts:
+
+$$
+\text{Beta}(a, b) \text{ prior} + k \text{ successes in } n \text{ trials} \;\longrightarrow\; \text{Beta}(a + k,\; b + n - k) \text{ posterior}
+$$
+
+Let's use a weak prior, $\text{Beta}(2, 2)$: it says that extreme proportions (very close to 0 or 1) are less plausible than intermediate ones, and it is worth only two imaginary plants (one with and one without seedlings).
+
+```{r prior-lik-post, fig.height=3.8, fig.width=10}
+theta <- seq(0, 1, length.out = 1001)
+prior_a <- 2; prior_b <- 2
+
+curves <- data.frame(
+  theta = theta,
+  Prior = dbeta(theta, prior_a, prior_b),
+  Likelihood = dbinom(n_yes, n_plants, theta),
+  Posterior = dbeta(theta, prior_a + n_yes, prior_b + n_plants - n_yes)
+)
+# Scale the likelihood so it integrates to 1 (only its shape matters)
+curves$Likelihood <- curves$Likelihood / sum(curves$Likelihood * diff(theta)[1])
+
+curves_long <- pivot_longer(curves, -theta, names_to = "curve", values_to = "density") %>%
+  mutate(curve = factor(curve, levels = c("Prior", "Likelihood", "Posterior")))
+
+ggplot(curves_long, aes(x = theta, y = density, fill = curve)) +
+  geom_area(alpha = 0.7, colour = NA) +
+  facet_wrap(~ curve, nrow = 1) +
+  scale_fill_manual(values = c("#F2A541", "#2E86AB", "#A23B72"), guide = "none") +
+  labs(x = expression("Proportion of plants with seedlings (" * theta * ")"),
+       y = "Density")
+```
+
+The prior is broad; the likelihood is concentrated around `r sprintf("%.2f", n_yes / n_plants)` (the observed proportion); the posterior looks almost like the likelihood, because 70 plants weigh much more than 2 imaginary ones. Its mean is `r sprintf("%.3f", (prior_a + n_yes) / (prior_a + prior_b + n_plants))`, between the prior mean (0.5) and the observed proportion, but very close to the latter.
+
+## Learning one step at a time
+
+A beautiful property of Bayes' theorem is that **today's posterior is tomorrow's prior**. If we checked the plants one by one and updated our belief after each, we would get exactly the same final posterior as with all the plants at once.
+
+```{r sequential, fig.height=4.5}
+steps <- c(0, 5, 10, 20, 35, 70)
+seq_post <- bind_rows(lapply(steps, function(n) {
+  k <- sum(mistletoe$has_seedling[seq_len(n)])
+  data.frame(theta = theta,
+             density = dbeta(theta, prior_a + k, prior_b + n - k),
+             step = sprintf("After %d plants (%d with seedlings)", n, k))
+}))
+seq_post$step <- factor(seq_post$step, levels = unique(seq_post$step))
+
+ggplot(seq_post, aes(x = theta, y = density)) +
+  geom_area(fill = "#A23B72", alpha = 0.7) +
+  facet_wrap(~ step, nrow = 2, scales = "free_y") +
+  labs(x = expression(theta), y = "Density",
+       title = "The posterior narrows as plants accumulate")
+```
+
+With few plants the posterior is wide (we know little); each new plant moves and narrows it. This is how science is supposed to work: we never start from zero, and each study updates what we knew before.
+
+# How much does the prior matter?
+
+The most common objection to Bayesian statistics is that the prior is "subjective": couldn't we choose a prior that gives us any answer we want? Let's see what happens with three different priors and three sample sizes (the first 5, 20, and all 70 plants):
+
+- **Flat**, $\text{Beta}(1, 1)$: all proportions are equally plausible.
+- **Weakly informative**, $\text{Beta}(2, 2)$: the prior we used above.
+- **Strong and wrong**, $\text{Beta}(15, 5)$: someone is convinced that 75% of plants have seedlings, and this belief is worth about 18 plants.
+
+```{r prior-sensitivity, fig.height=6.5, fig.width=9}
+priors <- list("Flat: Beta(1, 1)" = c(1, 1),
+               "Weak: Beta(2, 2)" = c(2, 2),
+               "Strong and wrong: Beta(15, 5)" = c(15, 5))
+sizes <- c(5, 20, 70)
+
+sens <- bind_rows(lapply(names(priors), function(p) {
+  ab <- priors[[p]]
+  bind_rows(lapply(sizes, function(n) {
+    k <- sum(mistletoe$has_seedling[seq_len(n)])
+    bind_rows(
+      data.frame(theta = theta, density = dbeta(theta, ab[1], ab[2]), curve = "Prior"),
+      data.frame(theta = theta, density = dbeta(theta, ab[1] + k, ab[2] + n - k),
+                 curve = "Posterior")
+    ) %>% mutate(prior = p, n = paste("n =", n))
+  }))
+}))
+sens$prior <- factor(sens$prior, levels = names(priors))
+sens$n <- factor(sens$n, levels = paste("n =", sizes))
+sens$curve <- factor(sens$curve, levels = c("Prior", "Posterior"))
+
+ggplot(sens, aes(x = theta, y = density, colour = curve, linetype = curve)) +
+  geom_line(linewidth = 0.9) +
+  geom_vline(xintercept = n_yes / n_plants, colour = "grey40", linetype = "dotted") +
+  facet_grid(prior ~ n, scales = "free_y", labeller = labeller(prior = function(x) sub(": ", "\n", x))) +
+  scale_colour_manual(values = c("#F2A541", "#A23B72")) +
+  scale_linetype_manual(values = c("dashed", "solid")) +
+  labs(x = expression(theta), y = "Density", colour = NULL, linetype = NULL,
+       caption = "Dotted line: proportion observed in all 70 plants") +
+  theme(legend.position = "top")
+```
+
+```{r prior-sensitivity-table}
+sens_table <- expand.grid(prior = names(priors), n = sizes, stringsAsFactors = FALSE) %>%
+  rowwise() %>%
+  mutate(k = sum(mistletoe$has_seedling[seq_len(n)]),
+         a = priors[[prior]][1] + k,
+         b = priors[[prior]][2] + n - k,
+         `Posterior mean` = round(a / (a + b), 2),
+         `95% credible interval` = sprintf("%.2f - %.2f", qbeta(0.025, a, b), qbeta(0.975, a, b))) %>%
+  ungroup() %>%
+  select(Prior = prior, n, `Plants with seedlings` = k, `Posterior mean`, `95% credible interval`)
+sens_table
+```
+
+Three lessons from this figure:
+
+1. **With little data, the prior matters a lot.** After 5 plants, the strong prior still says that most plants have seedlings.
+2. **With more data, the priors converge.** After 70 plants, the flat and weak priors give practically the same answer, and even the strong, wrong prior has been pulled most of the way toward the data.
+3. **The prior is visible and can be criticized.** A frequentist analysis also contains subjective choices (the family, the predictors, the random effects, the significance level), but they are not written as a probability distribution. In a Bayesian analysis, the prior is in the methods section for everybody to check. Good practice is to report a **sensitivity analysis**: does the conclusion change with other reasonable priors?
+
+## Where do priors come from?
+
+- **Physical or biological limits:** a proportion is between 0 and 1; a body mass is positive; a growth rate of 1000% per day is impossible.
+- **Previous studies:** published estimates, meta-analyses (lesson 21), pilot data.
+- **Expert knowledge:** what range of values would surprise a field ecologist?
+- **Weakly informative defaults:** priors that exclude absurd values but let the data speak (Lemoine 2019). This is what most ecological analyses use.
+
+A prior should never be chosen after looking at the data to get a particular result. That would be the Bayesian version of *P*-hacking.
+
+## "Flat" is not the same as "uninformative"
+
+A prior that looks uninformative on one scale can be very informative on another. Models for proportions and counts work on the scale of the link function (logit or log; see lesson 11 and the lesson "How to Choose a Model"). Suppose we give the intercept of a logistic model a "vague" prior, Normal(0, 10) on the logit scale. What does it say about the probability itself?
+
+```{r link-scale-prior, fig.height=4}
+logit_draws <- data.frame(
+  prior = rep(c("Normal(0, 10) on the logit scale", "Normal(0, 1.5) on the logit scale"),
+              each = 20000),
+  value = c(rnorm(20000, 0, 10), rnorm(20000, 0, 1.5))
+)
+logit_draws$probability <- plogis(logit_draws$value)
+logit_draws$prior <- factor(logit_draws$prior, levels = unique(logit_draws$prior))
+
+ggplot(logit_draws, aes(x = probability)) +
+  geom_histogram(bins = 40, fill = "#2E86AB", colour = "white", boundary = 0) +
+  facet_wrap(~ prior) +
+  labs(x = "Implied prior for the probability", y = "Number of draws",
+       caption = "Simulated draws from each prior")
+```
+
+The "vague" prior puts most of its weight on probabilities very close to 0 or 1: it believes that the event (almost) always or (almost) never happens! The narrower Normal(0, 1.5) is nearly flat on the probability scale. The lesson: **always look at what a prior implies on the scale you understand.** This is called a *prior predictive check*, and `brms` can do it with `sample_prior = "only"`.
+
+# Reading a posterior
+
+The posterior is a whole distribution, so it can answer many questions. The most common summaries are:
+
+- **Point estimate:** the posterior mean or median.
+- **Credible interval:** an interval that contains the parameter with a given probability, usually 95%. The *equal-tailed* interval leaves 2.5% on each side; the *highest density interval* (HDI) contains the most plausible values.
+- **Probability of a statement:** the proportion of the posterior where the statement is true, e.g., $P(\theta > 0.25 \mid y)$.
+
+The last one is very powerful. It lets us answer questions in the way we actually think about them.
+
+## Example: do native habitats have more plants with seedlings?
+
+Let's split the plants by the habitat class within 100 m (`s100clasif`), and compute a posterior for each habitat with a flat prior.
+
+```{r habitat-counts}
+habitat_counts <- mistletoe %>%
+  group_by(habitat = s100clasif) %>%
+  summarise(plants = n(), with_seedlings = sum(has_seedling))
+habitat_counts
+```
+
+The two posteriors are Beta distributions. To get the posterior of the **difference** between habitats we do not need any formula: we draw many values from each posterior and subtract them. This "simulation from the posterior" is exactly how `brms` output is used.
+
+```{r habitat-posteriors, fig.height=4, fig.width=10}
+n_draws <- 100000
+nat <- habitat_counts[habitat_counts$habitat == "Native", ]
+nov <- habitat_counts[habitat_counts$habitat == "Novel", ]
+
+theta_native <- rbeta(n_draws, 1 + nat$with_seedlings, 1 + nat$plants - nat$with_seedlings)
+theta_novel  <- rbeta(n_draws, 1 + nov$with_seedlings, 1 + nov$plants - nov$with_seedlings)
+difference   <- theta_native - theta_novel
+
+p_both <- data.frame(Native = theta_native, Novel = theta_novel) %>%
+  pivot_longer(everything(), names_to = "habitat", values_to = "theta") %>%
+  ggplot(aes(x = theta, fill = habitat)) +
+  geom_density(alpha = 0.6, colour = NA) +
+  scale_fill_manual(values = c("#2E86AB", "#F2A541")) +
+  labs(x = expression("Proportion with seedlings (" * theta * ")"), y = "Density",
+       fill = NULL, title = "Posterior for each habitat") +
+  theme(legend.position = c(0.8, 0.8))
+
+ci_diff <- quantile(difference, c(0.025, 0.975))
+p_diff <- ggplot(data.frame(difference), aes(x = difference)) +
+  geom_histogram(aes(fill = difference > 0), bins = 60, boundary = 0, colour = NA) +
+  geom_vline(xintercept = ci_diff, linetype = "dashed") +
+  scale_fill_manual(values = c("grey70", "#A23B72"), guide = "none") +
+  labs(x = "Native - Novel", y = "Number of draws",
+       title = "Posterior of the difference")
+
+p_both + p_diff
+```
+
+```{r habitat-summary}
+p_pos <- mean(difference > 0)
+p_10 <- mean(difference > 0.10)
+fisher_p <- fisher.test(table(mistletoe$s100clasif, mistletoe$has_seedling))$p.value
+
+data.frame(
+  Quantity = c("Posterior mean of the difference",
+               "95% credible interval",
+               "P(native > novel | data)",
+               "P(difference > 0.10 | data)",
+               "Fisher's exact test (frequentist)"),
+  Value = c(sprintf("%.2f", mean(difference)),
+            sprintf("%.2f to %.2f", ci_diff[1], ci_diff[2]),
+            sprintf("%.3f", p_pos),
+            sprintf("%.2f", p_10),
+            sprintf("P = %.3f", fisher_p))
+)
+```
+
+Now compare the two kinds of statements:
+
+- **Frequentist:** "If there were no difference between habitats, a table at least as extreme as ours would appear with probability `r sprintf("%.3f", fisher_p)`." The answer is about the data, under an assumption we do not believe.
+- **Bayesian:** "Given the data (and a flat prior), the proportion of plants with seedlings is higher in native habitats with probability `r sprintf("%.2f", p_pos)`, and the difference is larger than 10 percentage points with probability `r sprintf("%.2f", p_10)`." The answer is about the parameter, which is what we wanted to know.
+
+Both analyses point in the same direction here. The Bayesian version is simply easier to say correctly.
+
+## Is the difference large enough to matter?
+
+A probability of direction, $P(\text{difference} > 0)$, tells us whether an effect is positive, not whether it is **important**. A better practice is to define in advance which differences are too small to matter biologically, a *region of practical equivalence* (ROPE; Kruschke 2018), and ask how much of the posterior falls inside it. Above, we used 10 percentage points as the threshold. The choice is biological, not statistical: it must come from what the difference means for the plant population, not from the data.
+
+# When data are scarce
+
+Bayesian models are especially useful when data are few or extreme. Imagine a camera trap that worked for 10 nights at a new site and **never** recorded *Dromiciops gliroides*. What is the nightly detection probability?
+
+```{r zero-detections, fig.height=3.8}
+nights <- 10; detections <- 0
+post_a <- 1 + detections; post_b <- 1 + nights - detections
+
+zero_df <- data.frame(theta = theta, density = dbeta(theta, post_a, post_b))
+upper95 <- qbeta(0.95, post_a, post_b)
+
+ggplot(zero_df, aes(x = theta, y = density)) +
+  geom_area(data = subset(zero_df, theta <= upper95), fill = "#A23B72", alpha = 0.7) +
+  geom_line(colour = "#A23B72", linewidth = 0.9) +
+  geom_vline(xintercept = upper95, linetype = "dashed") +
+  annotate("text", x = upper95 + 0.02, y = max(zero_df$density) * 0.8, hjust = 0,
+           label = sprintf("95%% of the posterior\nbelow %.2f", upper95)) +
+  coord_cartesian(xlim = c(0, 0.6)) +
+  labs(x = "Nightly detection probability", y = "Density",
+       title = "0 detections in 10 nights, flat prior",
+       caption = "Hypothetical data")
+```
+
+```{r zero-table}
+data.frame(
+  Method = c("Maximum likelihood estimate",
+             "Standard (Wald) 95% confidence interval",
+             "Exact (Clopper-Pearson) one-sided 95% upper limit",
+             "Bayesian posterior median (flat prior)",
+             "Bayesian one-sided 95% upper limit (flat prior)"),
+  Value = c("0", "0 to 0",
+            sprintf("%.2f", binom.test(detections, nights, alternative = "less")$conf.int[2]),
+            sprintf("%.3f", qbeta(0.5, post_a, post_b)),
+            sprintf("%.2f", upper95))
+)
+```
+
+The maximum likelihood estimate is 0, and the standard confidence interval collapses to "0 to 0": it claims certainty that the species is never detected, after only 10 nights! In a logistic GLM, the same problem appears as huge coefficients and standard errors (*complete separation*). The exact interval and the Bayesian posterior both say something sensible: the detection probability is probably low, but values up to about `r sprintf("%.2f", upper95)` are still plausible. Ten empty nights do not prove absence. With a prior based on detection rates at other sites, the answer would be even more useful.
+
+# How does the computer do it?
+
+For one parameter, we can calculate the posterior on a grid of values, as above. With 10 parameters and a grid of 100 values each, we would need $100^{10}$ evaluations, which is impossible. Real models are solved with **Markov chain Monte Carlo** (MCMC; see the probability lesson): an algorithm that walks through the parameter space so that the time it spends in each region is proportional to the posterior probability of that region.
+
+The simplest version (the Metropolis algorithm) needs only one rule: propose a small random step; if the new value is more plausible, accept it; if it is less plausible, accept it only sometimes, with probability equal to the ratio of plausibilities. Let's run it for the seedling proportion, with three chains that start at very different values.
+
+```{r metropolis, fig.height=4.5, fig.width=10}
+log_post <- function(th) {
+  if (th <= 0 || th >= 1) return(-Inf)
+  dbinom(n_yes, n_plants, th, log = TRUE) + dbeta(th, prior_a, prior_b, log = TRUE)
+}
+
+run_chain <- function(start, n_iter = 3000, step = 0.05) {
+  out <- numeric(n_iter); out[1] <- start
+  for (i in 2:n_iter) {
+    proposal <- out[i - 1] + rnorm(1, 0, step)
+    accept_prob <- exp(log_post(proposal) - log_post(out[i - 1]))
+    out[i] <- if (runif(1) < accept_prob) proposal else out[i - 1]
+  }
+  out
+}
+
+set.seed(42)
+starts <- c(0.05, 0.5, 0.95)
+chains <- bind_rows(lapply(seq_along(starts), function(j) {
+  data.frame(iteration = 1:3000, theta = run_chain(starts[j]), chain = paste("Chain", j))
+}))
+warmup <- 500
+
+p_trace <- ggplot(chains, aes(x = iteration, y = theta, colour = chain)) +
+  annotate("rect", xmin = 0, xmax = warmup, ymin = -Inf, ymax = Inf, fill = "grey90") +
+  geom_line(alpha = 0.8, linewidth = 0.3) +
+  scale_colour_manual(values = c("#2E86AB", "#A23B72", "#F2A541")) +
+  labs(x = "Iteration", y = expression(theta), colour = NULL,
+       title = "Trace plot (grey = warmup)") +
+  theme(legend.position = "bottom")
+
+kept <- subset(chains, iteration > warmup)
+p_hist <- ggplot(kept, aes(x = theta)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 40, fill = "grey70", colour = "white") +
+  geom_line(data = curves, aes(x = theta, y = Posterior), colour = "#A23B72", linewidth = 1) +
+  coord_cartesian(xlim = c(0, 0.5)) +
+  labs(x = expression(theta), y = "Density",
+       title = "MCMC draws vs. exact posterior")
+
+p_trace + p_hist + plot_layout(widths = c(1.6, 1))
+```
+
+The three chains start far apart, quickly find the region of high posterior probability, and then wander around it. The first iterations (the **warmup**) depend on the starting value and are discarded. The remaining draws form a histogram that matches the exact posterior (the purple curve). This is what `brms` does, with a much more efficient algorithm (Hamiltonian Monte Carlo, through Stan). The convergence diagnostics that `brms` reports check exactly what we see here:
+
+- **Rhat** compares the chains with each other: if they explore the same distribution, Rhat ≈ 1.00. Values above 1.01 mean the chains disagree, and the results should not be trusted.
+- **Effective sample size (ESS)**: consecutive draws are correlated (each step starts from the previous one), so 2500 draws carry the information of fewer independent ones. ESS estimates how many; a few hundred per parameter is usually enough for means, more for the tails.
+
+# Random effects are priors learned from the data
+
+In the lesson "Fixed and Random Effects" we saw that a mixed model *shrinks* the estimates of small groups toward the overall mean. In Bayesian language this is natural: the random effect is a **prior for the groups whose parameters are estimated from the data**. Each site's mean comes from a common distribution (the prior), and the spread of that distribution (the among-site variance) is learned from all the sites together. Sites with few observations borrow information from the others; sites with many observations follow their own data. This is why mixed models are called *hierarchical* models, and why Bayesian and frequentist mixed models usually give very similar answers when there are enough groups. With few groups (lesson "Fixed and Random Effects", Section on levels), a Bayesian model with a sensible prior on the variance is often more stable.
+
+# Common misconceptions
+
+```{r misconceptions, echo=FALSE}
+misconceptions <- data.frame(
+  Misconception = c("Bayesian statistics is subjective; frequentist statistics is objective",
+                    "With a prior you can get any result you want",
+                    "A 95% confidence interval contains the true value with 95% probability",
+                    "Bayesian methods need big data or fancy computers",
+                    "A flat prior is always the safest choice",
+                    "If P(effect > 0) = 0.97, the effect is important",
+                    "Bayesian models do not need diagnostics"),
+  Reality = c("Both contain choices; the Bayesian one writes its assumptions down as a prior",
+              "Only with strong priors and few data, and a visible prior can be criticized; report a sensitivity analysis",
+              "That is the definition of a credible interval; a confidence interval's 95% refers to the method, not to this interval",
+              "The simplest cases need a few lines of R; they shine precisely with small samples",
+              "Flat priors can be very informative on another scale (logit, log) and can cause unstable fits",
+              "It says the effect is probably positive, not that it is large; use a biologically meaningful threshold",
+              "They need the same checks as any model (lesson 'Model Diagnostics'), plus convergence (Rhat, ESS) and posterior predictive checks")
+)
+knitr::kable(misconceptions)
+```
+
+# Key ideas
+
+- Bayesian statistics answers the question most people think a *P*-value answers: how plausible is each value of the parameter, given the data?
+- Posterior ∝ likelihood × prior. The posterior is a compromise between previous knowledge and data, and the data dominate as the sample grows.
+- Today's posterior is tomorrow's prior: Bayesian updating is a formal version of how science accumulates knowledge.
+- A Beta(a, b) prior for a proportion works like a − 1 successes and b − 1 failures seen before the study.
+- Priors matter most when data are few. Choose them before seeing the data, justify them, check what they imply on the scale you understand, and report a sensitivity analysis.
+- A "vague" prior on the logit or log scale can be very informative on the probability or count scale.
+- A credible interval contains the parameter with the stated probability; the posterior also gives the probability of any statement, such as "the effect is larger than a meaningful threshold".
+- With scarce or extreme data (e.g., zero detections), Bayesian estimates stay sensible where maximum likelihood fails.
+- MCMC draws samples from the posterior; Rhat and ESS check that the chains agree and carry enough information.
+- Random effects are priors learned from the data; this is why mixed models shrink.
+
+# Proposed Exercises
+
+## Exercise 1: Your own prior
+
+Before looking at any data, write down what proportion of mistletoe plants you expect to be visited by *Dromiciops gliroides*, and how sure you are. Translate it into a Beta(a, b) prior (remember: a − 1 and b − 1 work as imaginary visited and non-visited plants). Then update it with the data (`dg_visits > 0`: 30 of 70 plants) and compare your posterior with the flat-prior posterior of lesson 22.
+
+## Exercise 2: How many nights?
+
+Using the zero-detection example, find how many consecutive empty nights are needed for the 95% upper limit of the nightly detection probability to fall below 0.05. How would the answer change with a prior based on a site where the species was detected in 3 of 20 nights?
+
+## Exercise 3: Sensitivity analysis
+
+Repeat the comparison between native and novel habitats with three priors for each habitat: Beta(1, 1), Beta(2, 2), and Beta(5, 5). Report $P(\text{native} > \text{novel})$ for each. Does the conclusion depend on the prior? Then repeat it using only the first 20 plants.
+
+## Exercise 4: Breaking the sampler
+
+In the Metropolis code (click "Code" in Section 7), change the step size to 0.001 and then to 2. Look at the trace plots. Why does the sampler fail in each case, and how would Rhat and ESS detect it?
+
+# Recommended Readings
+
+- **McElreath, R.** (2020). *Statistical Rethinking: A Bayesian Course with Examples in R and Stan*, 2nd edition. CRC Press. (Chapters 1-3 develop these ideas without heavy mathematics.)
+- **Kruschke, J.K.** (2015). *Doing Bayesian Data Analysis: A Tutorial with R, JAGS, and Stan*, 2nd edition. Academic Press.
+- **Hobbs, N.T. & Hooten, M.B.** (2015). *Bayesian Models: A Statistical Primer for Ecologists*. Princeton University Press.
+- **McCarthy, M.A.** (2007). *Bayesian Methods for Ecology*. Cambridge University Press.
+- **Ellison, A.M.** (2004). Bayesian inference in ecology. *Ecology Letters*, 7, 509-520.
+- **Lemoine, N.P.** (2019). Moving beyond noninformative priors: why and how to choose weakly informative priors in Bayesian analyses. *Oikos*, 128, 912-928.
+- **Kruschke, J.K.** (2018). Rejecting or accepting parameter values in Bayesian estimation. *Advances in Methods and Practices in Psychological Science*, 1, 270-280.
+- **Gabry, J., Simpson, D., Vehtari, A., Betancourt, M. & Gelman, A.** (2019). Visualization in Bayesian workflow. *Journal of the Royal Statistical Society: Series A*, 182, 389-402.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
