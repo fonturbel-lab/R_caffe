@@ -90,6 +90,8 @@ This repository presents a comprehensive R course intended for self-learning and
 
 - Bayesian Thinking: Priors, Posteriors, and Credible Intervals (`lessons/English/`)
 
+- Reporting Results and Reproducible Analyses (`lessons/English/`)
+
 - Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
 
 
