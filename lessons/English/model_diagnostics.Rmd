@@ -522,7 +522,7 @@ checks <- with(mistletoe, c(
 data.frame(Rule = names(checks), OK = checks, row.names = NULL)
 ```
 
-The real mistletoe data pass all the rules. With the typo copy, the rule "fruits never exceed flowers" would fail.
+The real mistletoe data pass all the rules. With the typo copy, the rule "fruits never exceed flowers" would fail. For larger datasets, the lesson "Best Practices for Managing and Analyzing Biological Data" provides a set of automated checking functions (duplicate identifiers, inconsistent dates, values outside plausible ranges, coordinates without geographic information, invisible characters) and a master function that runs them all at once.
 
 ## Missing data
 
