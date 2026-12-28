@@ -55,9 +55,9 @@
     "semantic_hash": "b6dcc4570f11c443a190091b611cee16"
   },
   "10-model_averaging.html": {
-    "mtime": 1763302564.8430645,
-    "ast_hash": "b7944899d0cd3de5088a97d130b1ae56",
-    "semantic_hash": "b7944899d0cd3de5088a97d130b1ae56"
+    "mtime": 1798117614.203347,
+    "ast_hash": "a830231378c3f8d318ad70eaa6572ead",
+    "semantic_hash": "a830231378c3f8d318ad70eaa6572ead"
   },
   "11-glm.html": {
     "mtime": 1718287045.4824626,
@@ -115,9 +115,9 @@
     "semantic_hash": "9361227ab0eaee1173c7bea7f4262585"
   },
   "README.md": {
-    "mtime": 1791031681.9866612,
-    "ast_hash": "a488432070a4145f41b358868e692148",
-    "semantic_hash": "a488432070a4145f41b358868e692148"
+    "mtime": 1798461546.984785,
+    "ast_hash": "7fb379da1387b877b4c5990694d85cc7",
+    "semantic_hash": "7fb379da1387b877b4c5990694d85cc7"
   },
   "data/02_palms.txt": {
     "mtime": 1718287045.5230186,
@@ -237,15 +237,69 @@
     "ast_hash": "44c3f2e9d412bdc8fdde277887387344",
     "semantic_hash": "44c3f2e9d412bdc8fdde277887387344"
   },
-  "lessons/English/brms_overview.md": {
-    "mtime": 1790610324.1521044,
-    "seen": 1790957316.3978822,
-    "ast_hash": "785e51a6e17c40c63a268da13880ad7a",
-    "semantic_hash": "785e51a6e17c40c63a268da13880ad7a"
-  },
   "23-sem.html": {
     "mtime": 1791031749.7963073,
     "ast_hash": "183c69114ea00f9177aa93fe2c821327",
     "semantic_hash": "183c69114ea00f9177aa93fe2c821327"
+  },
+  "lessons/English/bayesian_thinking.html": {
+    "mtime": 1798377785.5444465,
+    "ast_hash": "515415e9cb7d4e902e57d5a703ad0f32",
+    "semantic_hash": "515415e9cb7d4e902e57d5a703ad0f32"
+  },
+  "lessons/English/brms_models.html": {
+    "mtime": 1797861963.972658,
+    "ast_hash": "e150f527063acd2f7e5335dbde3ba986",
+    "semantic_hash": "e150f527063acd2f7e5335dbde3ba986"
+  },
+  "lessons/English/causal_thinking.html": {
+    "mtime": 1798030668.826091,
+    "ast_hash": "4396129d3a00d428c39ed08bc14e3fda",
+    "semantic_hash": "4396129d3a00d428c39ed08bc14e3fda"
+  },
+  "lessons/English/choosing_a_model.html": {
+    "mtime": 1798030692.498219,
+    "ast_hash": "082c26b8a806b82194f9e487dde4d0d5",
+    "semantic_hash": "082c26b8a806b82194f9e487dde4d0d5"
+  },
+  "lessons/English/hypothesis_testing.html": {
+    "mtime": 1797861141.2889652,
+    "ast_hash": "f29a48ec9e4998e5dad8f31940aa13ae",
+    "semantic_hash": "f29a48ec9e4998e5dad8f31940aa13ae"
+  },
+  "lessons/English/likelihood_aic.html": {
+    "mtime": 1798117134.3902133,
+    "ast_hash": "aba6689990e2ee916bc12c98ea889fea",
+    "semantic_hash": "aba6689990e2ee916bc12c98ea889fea"
+  },
+  "lessons/English/model_diagnostics.html": {
+    "mtime": 1798290163.4674718,
+    "ast_hash": "53c8342f0b77234b53f413a4bcdf9085",
+    "semantic_hash": "53c8342f0b77234b53f413a4bcdf9085"
+  },
+  "lessons/English/random_effects.html": {
+    "mtime": 1798210692.3417032,
+    "ast_hash": "9915f3cce2baf50133f88e4d322fc9cc",
+    "semantic_hash": "9915f3cce2baf50133f88e4d322fc9cc"
+  },
+  "lessons/English/reporting_reproducibility.html": {
+    "mtime": 1798461108.6590154,
+    "ast_hash": "45157ccd91d5ca0edba5ad817fa90454",
+    "semantic_hash": "45157ccd91d5ca0edba5ad817fa90454"
+  },
+  "lessons/English/sampling_design.html": {
+    "mtime": 1797861209.6447275,
+    "ast_hash": "5aef5d84badd21ab0cc38c20eb9107c7",
+    "semantic_hash": "5aef5d84badd21ab0cc38c20eb9107c7"
+  },
+  "lessons/English/statistical_power.html": {
+    "mtime": 1797861275.9357226,
+    "ast_hash": "25f0d92e36dd06361d3f12df1e19cc90",
+    "semantic_hash": "25f0d92e36dd06361d3f12df1e19cc90"
+  },
+  "images/lesson_map.svg": {
+    "mtime": 1797771089.9133327,
+    "ast_hash": "2723af5ccc7a1f91226ba44698f0e705",
+    "semantic_hash": "2723af5ccc7a1f91226ba44698f0e705"
   }
 }

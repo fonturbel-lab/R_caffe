@@ -17,8 +17,14 @@
       "input_tokens": 0,
       "output_tokens": 0,
       "files": 4
+    },
+    {
+      "date": "2026-12-28T12:45:16.180674+00:00",
+      "input_tokens": 260953,
+      "output_tokens": 0,
+      "files": 14
     }
   ],
-  "total_input_tokens": 208611,
+  "total_input_tokens": 469564,
   "total_output_tokens": 0
 }
