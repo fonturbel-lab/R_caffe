@@ -70,31 +70,31 @@ This repository presents a comprehensive R course intended for self-learning and
 
 ### Theory lessons :books:
 
-Concept-focused lessons that explain the ideas behind the practical lessons above, from sampling design to reporting. They follow a logical order and can be read alongside Parts 1 to 4.
+Concept-focused lessons that explain the ideas behind the practical lessons above, from sampling design to reporting. They follow a logical order and can be read alongside Parts 1 to 4. All of them are in the `lessons/English/` folder.
 
-- Probability Theory, Distributions, and Summary Statistics (English version: `lessons/English/`)
+- Probability Theory, Distributions, and Summary Statistics
 
-- Sampling and Experimental Design (`lessons/English/`)
+- Sampling and Experimental Design
 
-- Hypothesis Testing and Statistical Inference (`lessons/English/`)
+- Hypothesis Testing and Statistical Inference
 
-- Statistical Power and Sample Size (`lessons/English/`)
+- Statistical Power and Sample Size
 
-- Causal Thinking: DAGs, Confounders, and Colliders (`lessons/English/`)
+- Causal Thinking: DAGs, Confounders, and Colliders
 
-- How to Choose a Model: A Map of the Course (`lessons/English/`)
+- How to Choose a Model: A Map of the Course
 
-- Likelihood, Information Criteria, and Overfitting (`lessons/English/`)
+- Likelihood, Information Criteria, and Overfitting
 
-- Fixed and Random Effects: Nesting, Crossing, and Shrinkage (`lessons/English/`)
+- Fixed and Random Effects: Nesting, Crossing, and Shrinkage
 
-- Model Diagnostics and Data Problems (`lessons/English/`)
+- Model Diagnostics and Data Problems
 
-- Bayesian Thinking: Priors, Posteriors, and Credible Intervals (`lessons/English/`)
+- Bayesian Thinking: Priors, Posteriors, and Credible Intervals
 
-- Reporting Results and Reproducible Analyses (`lessons/English/`)
+- Reporting Results and Reproducible Analyses
 
-- Building Bayesian Models with brms, a sequel to lesson 22 (`lessons/English/`)
+- Building Bayesian Models with brms, a sequel to lesson 22
 
 
 ### How the lessons connect
