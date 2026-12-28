@@ -1,0 +1,484 @@
+---
+title: "Reporting Results and Reproducible Analyses"
+subtitle: "Experimental Design and Biostatistics Course"
+author: "Francisco E. Fontúrbel"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: true
+    theme: flatly
+    highlight: tango
+    code_folding: show
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5,
+  comment = "#>"
+)
+```
+
+```{r libraries, message=FALSE}
+# Required libraries
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(MASS)    # negative binomial models
+library(broom)   # tidy tables of model results
+
+# MASS masks dplyr::select
+select <- dplyr::select
+
+# General theme for figures
+theme_set(
+  theme_bw(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      strip.background = element_rect(fill = "grey90")
+    )
+)
+
+# Seed for reproducibility
+set.seed(2025)
+```
+
+---
+
+# The last step of the analysis
+
+An analysis is not finished when the model converges and the diagnostics look good. It is finished when somebody else can **understand** what we did, **judge** whether it was appropriate, and **repeat** it. This lesson closes the series of theory lessons with two questions:
+
+1. **Reporting:** what should the methods and results of a statistical analysis say, and how should we show the results in tables and figures?
+2. **Reproducibility:** how do we make sure that the same data and code give the same numbers, today and in five years?
+
+The lesson "Best Practices for Managing and Analyzing Biological Data" covers the data side (raw data that are never touched, project structure, file names, Git, automatic checks). Here we focus on the statistics.
+
+Two words are often confused:
+
+```{r definitions, echo=FALSE}
+definitions <- data.frame(
+  Term = c("Reproducible", "Replicable", "Robust", "Generalizable"),
+  Data = c("Same", "New", "Same", "New"),
+  Analysis = c("Same", "Same", "Different (reasonable alternatives)", "Different"),
+  Question = c("Do I get the same numbers with the same data and code?",
+               "Does a new study, done the same way, find the same result?",
+               "Does the conclusion survive other reasonable analytical choices?",
+               "Does the result hold in other places, species, or conditions?")
+)
+knitr::kable(definitions)
+```
+
+Reproducibility is the minimum: if the same data and code do not give the same numbers, nothing else can be evaluated. Surprisingly, it is not guaranteed. Culina et al. (2020) found that most ecology papers did not share their code, and attempts to rerun shared code often fail.
+
+# Reporting the methods
+
+The methods section must allow a reader to rebuild the model without asking us. For every model, report:
+
+```{r methods-checklist, echo=FALSE}
+checklist <- data.frame(
+  Item = c("Response variable", "Distribution and link", "Fixed effects",
+           "Random effects", "Sample size", "Transformations and scaling",
+           "Model selection", "Diagnostics", "Inference",
+           "Software"),
+  `What to say` = c("What was measured, its units, and the sampling unit",
+                    "Family (e.g., negative binomial) and link (log), and why",
+                    "All predictors and interactions, and the reason for including them",
+                    "Grouping variables and their structure (nested, crossed; random slopes)",
+                    "Number of observations and of groups actually used in each model",
+                    "Any transformation, centering, or standardization of variables",
+                    "How the final model was chosen (a priori, AICc, LRT...) and the full candidate set",
+                    "What was checked (residuals, dispersion, collinearity) and with which tools",
+                    "Type of test or interval (Wald, likelihood ratio, bootstrap; priors for Bayesian models)",
+                    "R version and the packages used for each step, with versions and citations"),
+  check.names = FALSE
+)
+knitr::kable(checklist)
+```
+
+Compare two descriptions of the same analysis of the *monito del monte* visits to mistletoe plants (lesson 11).
+
+> **Incomplete:** "Visits were analyzed with a GLM in R. Non-significant variables were removed."
+
+> **Complete:** "We modeled the number of visits by *Dromiciops gliroides* recorded at each mistletoe plant (n = 70) with a negative binomial GLM (log link), because a Poisson model was overdispersed (DHARMa dispersion test, P < 0.001). Predictors were the proportion of native forest within 250 m (`hab250`, 0–1) and crop size (number of fruits), chosen a priori as the habitat and resource hypotheses. Residuals were checked with simulated quantile residuals (DHARMa 0.5.1); no dispersion, zero-inflation, or spatial autocorrelation problems were detected. We report rate ratios with 95% Wald confidence intervals. Analyses were done in R 4.5.1 with the MASS package (Venables & Ripley 2002)."
+
+The second version is longer, but every sentence answers a question a reviewer would otherwise ask. Notice also what the first version hides: "non-significant variables were removed" means the final model was chosen by looking at *P*-values, which inflates false positives (Section 5).
+
+# Reporting the results
+
+## Effect sizes first, *P*-values second
+
+The result of a model is an **effect size with its uncertainty**, not a *P*-value (see the lesson "Hypothesis Testing and Statistical Inference" and Nakagawa & Cuthill 2007). A good results sentence says how large the effect is, in units that a biologist understands, how precise the estimate is, and (optionally) the test.
+
+For models with a link function, report effects on the **response scale**. In a log-link model, $\exp(\beta)$ is a **rate ratio**: the factor by which the expected count is multiplied when the predictor increases by one unit.
+
+```{r nb-model}
+mistletoe <- read.csv("../../data/11_mistletoe_data.csv", sep = ";")
+mod_nb <- glm.nb(dg_visits ~ hab250 + crop_size, data = mistletoe)
+
+results_nb <- tidy(mod_nb, exponentiate = TRUE, conf.int = TRUE)
+results_nb
+```
+
+`broom::tidy()` turns the model output into a data frame, which is much easier to format than `summary()`. With `exponentiate = TRUE`, the estimates are rate ratios. (Here `conf.int = TRUE` gives profile likelihood intervals; below we use Wald intervals from `confint.default()`. When an estimate is imprecise they can differ noticeably: for `hab250`, `r sprintf("%.2f", results_nb$conf.low[2])` to `r sprintf("%.1f", results_nb$conf.high[2])` (profile) vs. `r sprintf("%.2f", exp(confint.default(mod_nb))[2, 1])` to `r sprintf("%.1f", exp(confint.default(mod_nb))[2, 2])` (Wald). Either is acceptable, but say which one you use.)
+
+Let's write a publication-ready table: clear names, units, rounded values, and exact *P*-values.
+
+```{r nb-table}
+rr <- exp(cbind(coef(mod_nb), confint.default(mod_nb)))
+p_values <- summary(mod_nb)$coefficients[, 4]
+
+table_nb <- data.frame(
+  Predictor = c("Intercept", "Native forest within 250 m (0 to 1)", "Crop size (per 10 fruits)"),
+  `Rate ratio` = c(rr[1, 1], rr[2, 1], rr[3, 1]^10),
+  `95% CI` = c(sprintf("%.2f - %.2f", rr[1, 2], rr[1, 3]),
+               sprintf("%.2f - %.2f", rr[2, 2], rr[2, 3]),
+               sprintf("%.2f - %.2f", rr[3, 2]^10, rr[3, 3]^10)),
+  P = ifelse(p_values < 0.001, "< 0.001", sprintf("%.3f", p_values)),
+  check.names = FALSE
+)
+table_nb$`Rate ratio` <- sprintf("%.2f", table_nb$`Rate ratio`)
+rownames(table_nb) <- NULL
+table_nb
+```
+
+We rescaled crop size to **10 fruits**, because the change per single fruit (`r sprintf("%.3f", rr[3, 1])`) is too small to read. Choosing a meaningful unit is part of reporting: per 10 fruits, per 100 m, per °C, per standard deviation.
+
+## Reporting a non-significant result
+
+None of the effects is significant. That does **not** mean that habitat has no effect on visits. The rate ratio for native forest is `r sprintf("%.2f", rr[2, 1])`, with a 95% CI from `r sprintf("%.2f", rr[2, 2])` to `r sprintf("%.2f", rr[2, 3])`: the data are compatible with a plant surrounded only by native forest (`hab250` = 1) receiving half as many visits as a plant with no native forest around it (`hab250` = 0), or `r round(rr[2, 3])` times more. The honest conclusion is "the data are too imprecise to tell", not "habitat does not matter". Compare:
+
+```{r phrasing-table, echo=FALSE}
+phrasing <- data.frame(
+  Avoid = c("Habitat had no effect on visits (P = 0.26).",
+            "Crop size was marginally significant.",
+            "Visits increased significantly with habitat (P < 0.05).",
+            "The model explained the data well.",
+            "Results were highly significant (P = 0.0000)."),
+  `Write instead` = c(sprintf("Visits were %.1f times higher with 100%% than with 0%% native forest within 250 m, but the estimate was very imprecise (95%% CI %.2f to %.1f; P = %.2f).", rr[2, 1], rr[2, 2], rr[2, 3], p_values[2]),
+                      "Report the estimate and its interval; let the reader judge. There is no 'marginal' category.",
+                      "Give the size of the effect, its interval, and the exact P-value.",
+                      "Say which diagnostics were done and what they showed; give R² or a predictive measure if relevant.",
+                      "P < 0.001 (software rounds very small values to zero)."),
+  check.names = FALSE
+)
+knitr::kable(phrasing)
+```
+
+## Let R write the numbers
+
+Copying numbers from the console to the manuscript is a common source of errors, and they multiply each time the data change. In R Markdown, **inline code** puts the numbers in the text directly. All the numbers in this lesson's paragraphs are written that way. This is what the source of a results sentence looks like:
+
+```{r inline-example, echo=FALSE, comment=""}
+cat("Visits were ", knitr::inline_expr('sprintf("%.1f", rr[2, 1])'),
+    " times higher with 100% than with 0% native forest (95% CI ",
+    knitr::inline_expr('sprintf("%.2f", rr[2, 2])'), " to ",
+    knitr::inline_expr('sprintf("%.1f", rr[2, 3])'), "; P = ",
+    knitr::inline_expr('sprintf("%.2f", p_values[2])'), ").", sep = "")
+```
+
+And this is what the reader sees: "Visits were `r sprintf("%.1f", rr[2, 1])` times higher with 100% than with 0% native forest (95% CI `r sprintf("%.2f", rr[2, 2])` to `r sprintf("%.1f", rr[2, 3])`; P = `r sprintf("%.2f", p_values[2])`)." If a data error is corrected, re-knitting updates every number.
+
+## A significant example: science scores and income
+
+The same rules apply when the effect is clear. With the UN data (lesson 13; the lesson "Model Diagnostics and Data Problems" showed that Qatar is influential), the PISA science score increases with the income index:
+
+```{r un-model}
+un <- read.csv("../../data/13_UN_data.csv")
+mod_un <- lm(Overall ~ Income, data = un)
+slope <- coef(mod_un)["Income"]
+slope_ci <- confint(mod_un)["Income", ]
+```
+
+The slope is `r round(slope)` points per unit of income index, but nobody thinks in "units of income index", which runs from 0 to 1. A better sentence: "An increase of 0.1 in the income index was associated with `r sprintf("%.1f", slope / 10)` more points in the science score (95% CI `r sprintf("%.1f", slope_ci[1] / 10)` to `r sprintf("%.1f", slope_ci[2] / 10)`; n = `r nobs(mod_un)` countries; R² = `r sprintf("%.2f", summary(mod_un)$r.squared)`)." Notice "was associated with": this is an observational comparison between countries, not an experiment (lesson "Causal Thinking").
+
+# Showing the results in figures
+
+## Show the data, not only the means
+
+The "dynamite plot" (a bar for the mean plus an error bar) is still common, but it hides almost everything: the sample size, the distribution, the outliers, the zeros (Weissgerber et al. 2015). Here are the visits per plant in each habitat class (within 250 m), shown in two ways.
+
+```{r dynamite, fig.height=4.5, fig.width=9}
+visits_summary <- mistletoe %>%
+  group_by(habitat = s250clasif) %>%
+  summarise(mean = mean(dg_visits), se = sd(dg_visits) / sqrt(n()), n = n())
+
+p_dynamite <- ggplot(visits_summary, aes(x = habitat, y = mean)) +
+  geom_col(fill = "grey60", width = 0.6) +
+  geom_errorbar(aes(ymin = mean, ymax = mean + se), width = 0.15) +
+  labs(x = "Habitat (250 m)", y = "Mean visits per plant (± SE)",
+       title = "Dynamite plot")
+
+p_data <- ggplot(mistletoe, aes(x = s250clasif, y = dg_visits)) +
+  geom_jitter(width = 0.15, height = 0.15, alpha = 0.5, colour = "#2E86AB", size = 2) +
+  geom_pointrange(data = visits_summary,
+                  aes(x = habitat, y = mean, ymin = mean - 1.96 * se, ymax = mean + 1.96 * se),
+                  colour = "firebrick", size = 0.7, linewidth = 1,
+                  position = position_nudge(x = 0.3)) +
+  geom_text(data = visits_summary, aes(x = habitat, y = 9.8, label = paste("n =", n)),
+            size = 4) +
+  labs(x = "Habitat (250 m)", y = "Visits per plant",
+       title = "Raw data + mean and 95% CI")
+
+p_dynamite + p_data
+```
+
+The bars suggest two similar groups of plants with about one visit each. The raw data show what really happens: most plants received **no visits** (`r sum(mistletoe$dg_visits == 0)` of `r nrow(mistletoe)`), a few received many, and the mean is not a typical value in either habitat. This is why the model is a negative binomial, and a reader can only understand that choice by seeing the data.
+
+## Show the model, on the scale of the data
+
+When a figure shows a fitted model, it should show predictions **on the response scale** with their uncertainty, holding the other predictors at a meaningful value (e.g., their mean). The confidence band must be calculated on the link scale and then back-transformed, so that it never goes below zero.
+
+```{r predictions, fig.height=4.5}
+new_data <- data.frame(hab250 = seq(0, 1, length.out = 100),
+                       crop_size = mean(mistletoe$crop_size))
+pred <- predict(mod_nb, newdata = new_data, type = "link", se.fit = TRUE)
+new_data$fit   <- exp(pred$fit)
+new_data$lower <- exp(pred$fit - 1.96 * pred$se.fit)
+new_data$upper <- exp(pred$fit + 1.96 * pred$se.fit)
+
+ggplot(new_data, aes(x = hab250, y = fit)) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), fill = "#A23B72", alpha = 0.2) +
+  geom_line(colour = "#A23B72", linewidth = 1) +
+  geom_jitter(data = mistletoe, aes(x = hab250, y = dg_visits),
+              width = 0, height = 0.15, alpha = 0.5, colour = "#2E86AB") +
+  labs(x = "Proportion of native forest within 250 m",
+       y = "Visits per plant",
+       caption = sprintf("Negative binomial GLM; crop size held at its mean (%.0f fruits); band = 95%% CI",
+                         mean(mistletoe$crop_size)))
+```
+
+The wide band says the same as the table: the trend is positive but very uncertain. A figure and a table that tell the same story, with the raw data visible, are the best defense against over-interpretation. Packages such as `ggeffects` and `marginaleffects` calculate these predictions automatically for most models.
+
+## Good figure checklist
+
+- Show the raw data whenever possible (points, jitter, or distributions).
+- Show uncertainty (CI or credible intervals) and say what the bars mean in the caption.
+- Axis labels with units; no variable names from the code (`hab250`) in final figures.
+- Colors that work in grayscale and for colorblind readers; never color as the only code.
+- One message per figure; the caption should let the figure stand alone.
+
+# The garden of forking paths
+
+Every analysis involves many decisions: which response variable, which covariates, whether to remove outliers, whether to transform, which subset of the data. Each choice may be reasonable, but if we try several and report the one that "works", the false positive rate rises far above 5%. Gelman & Loken (2014) called this the **garden of forking paths**; Simmons et al. (2011) showed how easily it produces significant results from noise.
+
+Let's simulate it. In each dataset there is **no effect at all**: the predictor and the two response variables are independent noise. An analyst then tries a few reasonable options:
+
+- 3 responses: response A, response B, or their average;
+- with or without a covariate;
+- with or without removing "outliers" (|z| > 2);
+- raw or log-transformed response.
+
+That is 3 × 2 × 2 × 2 = 24 analyses. The analyst reports the analysis if **any** of them gives *P* < 0.05.
+
+```{r forking-paths}
+set.seed(2025)
+n_obs <- 40
+n_sims <- 1000
+
+one_dataset <- function() {
+  d <- data.frame(x = rnorm(n_obs), covariate = rnorm(n_obs))
+  # Two correlated responses (r = 0.5), both unrelated to x; positive for the log
+  z <- rnorm(n_obs)
+  d$respA <- exp(0.3 * (z + rnorm(n_obs)))
+  d$respB <- exp(0.3 * (z + rnorm(n_obs)))
+  d$respAB <- (d$respA + d$respB) / 2
+
+  p <- c()
+  for (resp in c("respA", "respB", "respAB")) {
+    for (use_cov in c(FALSE, TRUE)) {
+      for (drop_out in c(FALSE, TRUE)) {
+        for (use_log in c(FALSE, TRUE)) {
+          dd <- d
+          dd$y <- if (use_log) log(dd[[resp]]) else dd[[resp]]
+          if (drop_out) dd <- dd[abs(scale(dd$y)) <= 2, ]
+          f <- if (use_cov) y ~ x + covariate else y ~ x
+          p <- c(p, summary(lm(f, data = dd))$coefficients["x", 4])
+        }
+      }
+    }
+  }
+  c(first = p[1], any = min(p))
+}
+
+forks <- replicate(n_sims, one_dataset())
+false_pos <- c(`One pre-planned analysis` = mean(forks["first", ] < 0.05),
+               `Best of 24 analyses` = mean(forks["any", ] < 0.05))
+false_pos
+```
+
+```{r forking-plot, fig.height=3.5}
+data.frame(strategy = factor(names(false_pos), levels = names(false_pos)),
+           rate = false_pos) %>%
+  ggplot(aes(x = strategy, y = rate)) +
+  geom_col(fill = c("#2E86AB", "firebrick"), width = 0.5) +
+  geom_hline(yintercept = 0.05, linetype = "dashed") +
+  geom_text(aes(y = pmax(rate, 0.05) + 0.012, label = sprintf("%.0f%%", 100 * rate)), size = 4.5) +
+  scale_y_continuous(limits = c(0, max(false_pos) * 1.2), labels = scales::percent) +
+  labs(x = NULL, y = "False positive rate",
+       caption = "Simulated data with no true effect; dashed line = nominal 5%")
+```
+
+With one analysis decided in advance, the false positive rate is close to the nominal 5% (`r sprintf("%.1f", 100 * false_pos[1])`%). Picking the best of 24 reasonable analyses raises it to `r sprintf("%.0f", 100 * false_pos[2])`%, although none of the analysts' choices was absurd. Fraser et al. (2018) found that this kind of practice is common in ecology and evolution.
+
+How to protect your analysis:
+
+1. **Decide the main analysis before seeing the results:** write the hypotheses, the response, the model, and the covariates in advance (a pre-registration, or at least a dated analysis plan in your project).
+2. **Report everything you did**, including analyses that "did not work", and separate confirmatory from exploratory results.
+3. **Check robustness:** if the conclusion depends on one choice (outlier removal, a covariate), say so, and show the alternatives (e.g., in the supplementary material).
+4. **Use the causal model** (lesson "Causal Thinking") to choose covariates, not the *P*-values.
+
+# Computational reproducibility
+
+## Random numbers need a seed
+
+Many analyses use random numbers: simulations, bootstrap, permutation tests, DHARMa residuals, MCMC, cross-validation, random forests. Without a fixed seed, the results change slightly every time the code runs.
+
+```{r seeds}
+# A permutation test for the difference in mean visits between habitats
+perm_test <- function(n_perm = 999) {
+  obs <- with(mistletoe, diff(tapply(dg_visits, s250clasif, mean)))
+  perm <- replicate(n_perm, {
+    shuffled <- sample(mistletoe$s250clasif)
+    diff(tapply(mistletoe$dg_visits, shuffled, mean))
+  })
+  (sum(abs(perm) >= abs(obs)) + 1) / (n_perm + 1)
+}
+
+c(run_1 = perm_test(), run_2 = perm_test(), run_3 = perm_test())
+
+set.seed(123); a <- perm_test()
+set.seed(123); b <- perm_test()
+c(seed_123_first = a, seed_123_again = b)
+```
+
+The three unseeded runs give slightly different *P*-values; with the same seed, the result is identical. Set the seed once at the start of the document (as all lessons in this course do) or before each random step, and report it. Never try several seeds and keep the "best" one: that is another forking path. If the result changes meaningfully between seeds, the number of iterations is too small.
+
+## Record the software
+
+R and its packages change. A function's default, an algorithm, or a random number generator can change between versions and change the results. Always record the versions:
+
+- `sessionInfo()` at the end of every document (as in all the lessons of this course) lists the R version and every package loaded.
+- `citation("package")` gives the reference to cite, with its version.
+- The **renv** package saves the exact versions of all packages used in a project (`renv::init()`, `renv::snapshot()`), and anyone can restore them later with `renv::restore()`.
+
+```{r versions}
+R.version.string
+packageVersion("MASS")
+```
+
+## Make the document run from scratch
+
+A reproducible analysis runs from the raw data to the final numbers **without manual steps**. The checklist:
+
+- **Knit from a clean session.** Objects left in the environment from earlier work can make code run in your session and fail for anyone else. Knitting an R Markdown document always starts from a clean session, which is one of its great advantages.
+- **Use relative paths** inside an RStudio project (`"data/file.csv"` or `here::here("data", "file.csv")`), never `"C:/Users/me/Desktop/..."`.
+- **Never edit the raw data by hand.** Every correction is code (see the lesson "Best Practices for Managing and Analyzing Biological Data").
+- **Save slow results with code**, not by hand (e.g., the `file` argument of `brm()` in the brms lesson), and let the code create them again if they are missing.
+- **Test it:** ask a colleague to run your project on their computer, or run it yourself on another computer, before submitting.
+
+# Sharing data and code
+
+Most journals in ecology now require the data and code that support the results. Sharing well follows the **FAIR** principles (Wilkinson et al. 2016): data should be Findable, Accessible, Interoperable, and Reusable.
+
+```{r sharing-table, echo=FALSE}
+sharing <- data.frame(
+  Element = c("Repository", "Identifier", "README", "Metadata", "Formats",
+              "License", "Sensitive data"),
+  Recommendation = c("A permanent repository (Zenodo, Dryad, Figshare), not a personal web page; GitHub is excellent for working, and it can be archived on Zenodo",
+                     "A DOI, cited in the paper",
+                     "What each file is, how to run the analysis, in which order, and with which software",
+                     "Every variable with its meaning, units, and codes for missing values",
+                     "Open, plain-text formats (CSV, not XLSX; R scripts or Rmd, not screenshots of code)",
+                     "An explicit license (e.g., CC-BY for data, MIT for code), so others know what they may do",
+                     "Coordinates of threatened species, private land, or personal data may need to be generalized or restricted; say so explicitly")
+)
+knitr::kable(sharing)
+```
+
+Sharing is not only a requirement. It is the best way to find our own errors (we check more carefully what others will see), and it makes our data useful for future meta-analyses (lesson 21).
+
+# A final checklist
+
+```{r final-checklist, echo=FALSE}
+final <- data.frame(
+  Stage = c(rep("Before the analysis", 3), rep("Methods", 3), rep("Results", 4),
+            rep("Reproducibility", 4)),
+  Check = c("Hypotheses, response, and model decided before looking at the results",
+            "Raw data kept untouched; corrections done in code",
+            "Analysis plan written and dated",
+            "Model fully described (family, link, predictors, random effects, n)",
+            "Model selection procedure and candidate set described",
+            "Diagnostics described, software and versions cited",
+            "Effect sizes on a meaningful scale, with confidence or credible intervals",
+            "Exact P-values (or P < 0.001); no 'marginally significant'",
+            "Figures show the raw data and the uncertainty",
+            "Non-significant results reported with their intervals, not as 'no effect'",
+            "Document knits from a clean session, from raw data to final numbers",
+            "Seeds set and reported for every random step",
+            "sessionInfo() or renv lockfile saved",
+            "Data and code archived with a DOI, README, metadata, and license")
+)
+knitr::kable(final)
+```
+
+# Key ideas
+
+- An analysis is finished when others can understand, judge, and repeat it.
+- Reproducible means same data + same code = same numbers; it is the minimum, and it is not guaranteed.
+- Methods must let a reader rebuild each model: response, family and link, predictors, random effects, n, selection procedure, diagnostics, and software.
+- Report effect sizes on a meaningful scale and unit, with their intervals; *P*-values come second.
+- A non-significant result with a wide interval means "imprecise", not "no effect".
+- Let R write the numbers in the text (inline code) to avoid copying errors.
+- Show the raw data and the uncertainty in figures; avoid dynamite plots; plot model predictions on the response scale.
+- Trying many reasonable analyses and reporting the best one inflates false positives; decide the main analysis in advance and report everything.
+- Set seeds, record package versions, use relative paths, and knit from a clean session.
+- Share data and code in a permanent repository, with a DOI, README, metadata, and license.
+
+# Proposed Exercises
+
+## Exercise 1: Rewrite a methods section
+
+Take the methods section of a published paper in your field (or of your own thesis). Check it against the table in Section 2. Which items are missing? Rewrite it so a reader could rebuild the model.
+
+## Exercise 2: A complete results paragraph
+
+Fit `glm.nb(dg_visits ~ hab50 + crop_size, data = mistletoe)` (native forest within 50 m instead of 250 m). Write a results paragraph and a table using inline R code for every number, with rate ratios per meaningful units and their 95% CIs. Then make a figure of the predicted visits against `hab50`, with the raw data and a confidence band.
+
+## Exercise 3: How many forks?
+
+Modify the forking paths simulation: (a) add a fourth option (e.g., analyzing only half of the data, as if the "first season" were reported alone), and (b) increase the sample size to 200. How does the false positive rate change in each case? Does a larger sample protect against forking paths?
+
+## Exercise 4: Reproduce a lesson
+
+Choose one lesson of this course, open it in a new RStudio session on a different computer (or ask a classmate), and knit it. Did it run without changes? Compare your `sessionInfo()` with the one at the end of the HTML. List everything you had to fix, and how you would prevent it.
+
+# Recommended Readings
+
+- **Nakagawa, S. & Cuthill, I.C.** (2007). Effect size, confidence interval and statistical significance: a practical guide for biologists. *Biological Reviews*, 82, 591-605.
+- **Wasserstein, R.L., Schirm, A.L. & Lazar, N.A.** (2019). Moving to a world beyond "p < 0.05". *The American Statistician*, 73(sup1), 1-19.
+- **Weissgerber, T.L., Milic, N.M., Winham, S.J. & Garovic, V.D.** (2015). Beyond bar and line graphs: time for a new data presentation paradigm. *PLoS Biology*, 13, e1002128.
+- **Simmons, J.P., Nelson, L.D. & Simonsohn, U.** (2011). False-positive psychology: undisclosed flexibility in data collection and analysis allows presenting anything as significant. *Psychological Science*, 22, 1359-1366.
+- **Gelman, A. & Loken, E.** (2014). The statistical crisis in science. *American Scientist*, 102, 460-465.
+- **Fraser, H., Parker, T., Nakagawa, S., Barnett, A. & Fidler, F.** (2018). Questionable research practices in ecology and evolution. *PLoS ONE*, 13, e0200303.
+- **Parker, T.H. et al.** (2016). Transparency in ecology and evolution: real problems, real solutions. *Trends in Ecology & Evolution*, 31, 711-719.
+- **Culina, A., van den Berg, I., Evans, S. & Sánchez-Tójar, A.** (2020). Low availability of code in ecology: a call for urgent action. *PLoS Biology*, 18, e3000763.
+- **Sandve, G.K., Nekrutenko, A., Taylor, J. & Hovig, E.** (2013). Ten simple rules for reproducible computational research. *PLoS Computational Biology*, 9, e1003285.
+- **Wilkinson, M.D. et al.** (2016). The FAIR Guiding Principles for scientific data management and stewardship. *Scientific Data*, 3, 160018.
+- **Zuur, A.F. & Ieno, E.N.** (2016). A protocol for conducting and presenting results of regression-type analyses. *Methods in Ecology and Evolution*, 7, 636-645.
+- **Venables, W.N. & Ripley, B.D.** (2002). *Modern Applied Statistics with S*, 4th edition. Springer.
+
+---
+
+```{r session-info}
+sessionInfo()
+```
