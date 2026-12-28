@@ -68,7 +68,9 @@ This repository presents a comprehensive R course intended for self-learning and
 23.- Structural Equation Modeling (SEM)
 
 
-### Bonus lessons :gift:
+### Theory lessons :books:
+
+Concept-focused lessons that explain the ideas behind the practical lessons above, from sampling design to reporting. They follow a logical order and can be read alongside Parts 1 to 4.
 
 - Probability Theory, Distributions, and Summary Statistics (English version: `lessons/English/`)
 
@@ -100,7 +102,7 @@ This repository presents a comprehensive R course intended for self-learning and
 ![Map of how lessons 8, 11, 14 and 22 lead to structural equation modeling in lesson 23, and of the four lessons that share the mistletoe dataset](images/lesson_map.svg)
 
 
-This first edition (c) 2022-2026 is composed by 23 lessons plus bonus content, but more lessons are expected to be added in the near future. If you have any suggestions, please let me know.
+This first edition (c) 2022-2026 is composed by 23 practical lessons plus 12 theory lessons, but more lessons are expected to be added in the near future. If you have any suggestions, please let me know.
 
 
 ### How to take the most of these lessons
